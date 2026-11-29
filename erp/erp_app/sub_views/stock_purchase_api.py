@@ -7,7 +7,7 @@ from django.http import JsonResponse
 from django.views.decorators.csrf import csrf_protect
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
-from ..sub_models import ItemCategory, ItemType_info, LabFurnitureItem, LCECostDetail, LCEEstimate, ProjectCostingItemAllocation, ProjectCostingItemInfo, RetrievalStatusInfo, StockPurchaseItem, StockPurchaseVendorDetail, Vendor
+from ..sub_models import ItemCategory, ItemType_info, LabFurnitureItem, LCECostDetail, LCEEstimate, LCEEstimateItem, ProjectCostingItemAllocation, ProjectCostingItemInfo, RetrievalStatusInfo, StockPurchaseItem, StockPurchaseVendorDetail, Vendor
 from ..utils import normalize_text
 
 
@@ -709,6 +709,191 @@ def _recalculate_lce_estimates(estimate_ids):
             StockPurchaseItem.objects.bulk_update(linked_items, ["lce_cost"])
 
 
+def _recalculate_lce_estimate_from_items(estimate):
+    """Recalculates an LCEEstimate's totals and all its LCEEstimateItem lce_cost values."""
+    items = list(LCEEstimateItem.objects.filter(lce_estimate=estimate))
+    if not items:
+        return {}
+
+    ex_works = sum(
+        (
+            Decimal(str(it.actual_cost or 0))
+            * Decimal(str(it.quantity if it.quantity not in (None, "") else 1))
+            for it in items
+        ),
+        Decimal("0"),
+    ).quantize(Decimal("0.01"))
+
+    estimate.ex_works_material_cost = ex_works
+    estimate.total_supplier_price = (
+        ex_works
+        + Decimal(str(estimate.packing_charges or 0))
+        + Decimal(str(estimate.documentation or 0))
+        + Decimal(str(estimate.other_charges_1 or 0))
+        + Decimal(str(estimate.other_charges_2 or 0))
+        + Decimal(str(estimate.other_charges_3 or 0))
+        + Decimal(str(estimate.other_charges_4 or 0))
+    )
+    estimate.advance_payment_value_omr = Decimal(str(estimate.advance_payment_value or 0)) * Decimal(str(estimate.bank_exchange_rate or 0))
+    estimate.balance_payment_value = estimate.total_supplier_price - Decimal(str(estimate.advance_payment_value or 0))
+    bal_rate = Decimal(str(getattr(estimate, "bank_exchange_rate_balance", None) or 0))
+    estimate.balance_payment_value_omr = estimate.balance_payment_value * bal_rate
+    estimate.total_supplier_price_omr = estimate.advance_payment_value_omr + estimate.balance_payment_value_omr
+    estimate.total = (
+        estimate.total_supplier_price_omr
+        + Decimal(str(estimate.bank_muscat_charge_advance_payment or 0))
+        + Decimal(str(estimate.bank_muscat_charge_balance_payment or 0))
+        + Decimal(str(estimate.freight_charge or 0))
+        + Decimal(str(estimate.customs_duty_omr or 0))
+        + Decimal(str(estimate.oman_customs_boe_charge_omr or 0))
+        + Decimal(str(estimate.rop_customs_inspection_charge or 0))
+        + Decimal(str(estimate.unloading_charge_muscat_stores_1 or 0))
+        + Decimal(str(estimate.unloading_charge_muscat_stores_2 or 0))
+        + Decimal(str(estimate.loading_charge_muscat_stores_delivery or 0))
+    )
+    estimate.save(update_fields=[
+        "ex_works_material_cost",
+        "total_supplier_price",
+        "advance_payment_value_omr",
+        "balance_payment_value",
+        "balance_payment_value_omr",
+        "total_supplier_price_omr",
+        "total",
+        "updated_at",
+    ])
+
+    cost_factor = (Decimal(str(estimate.total)) / ex_works) if ex_works else Decimal("0")
+    new_lce_cost_by_pk = {}
+    for it in items:
+        it.lce_cost = (Decimal(str(it.actual_cost or 0)) * cost_factor).quantize(Decimal("0.01")) if cost_factor else Decimal("0.00")
+        new_lce_cost_by_pk[it.pk] = it.lce_cost
+    LCEEstimateItem.objects.bulk_update(items, ["lce_cost"])
+    return new_lce_cost_by_pk
+
+
+def _sync_lce_cost_on_purchase(saved_items):
+    """
+    When purchase items are created/updated:
+    - Compare unit cost across ALL purchases for each item code (min & max).
+    - Check if the item is linked in any LCEEstimateItem.
+    - Keep min_cost / max_cost synced on LCEEstimateItem.
+    - If LCE actual_cost < max_purchase_cost:
+      1. Update LCE actual_cost to max_purchase_cost and recalculate LCE totals & lce_cost.
+      2. Update any downstream Work In Progress (WIP) Project Quotation / Costing items.
+      3. Return notification details so the user is informed.
+    """
+    from .lce_estimate_api import check_lce_item_wip_usage
+    from ..sub_models.project_quotation_items_mod import ProjectQuotationItemInfo
+
+    updates = []
+    seen_master_ids = set()
+
+    for sp_item in saved_items or []:
+        item_master = getattr(sp_item, "item_code", None)
+        if not item_master or item_master.pk in seen_master_ids:
+            continue
+        seen_master_ids.add(item_master.pk)
+
+        all_purchases = StockPurchaseItem.objects.filter(
+            Q(item_code=item_master)
+            | Q(item_code__item_code_ref__item_code__iexact=item_master.item_code)
+        )
+        costs = []
+        for r in all_purchases:
+            if r.unit_price not in (None, "") and Decimal(str(r.unit_price)) > 0:
+                costs.append(Decimal(str(r.unit_price)).quantize(Decimal("0.01")))
+            elif r.unit_price not in (None, ""):
+                costs.append(Decimal(str(r.unit_price)).quantize(Decimal("0.01")))
+            elif r.total_price and (r.purchase_qty or r.quantity) > 0:
+                received_qty = Decimal(str(r.purchase_qty or r.quantity))
+                costs.append((Decimal(str(r.total_price)) / received_qty).quantize(Decimal("0.01")))
+
+        positive_costs = [c for c in costs if c > Decimal("0.00")]
+        final_costs = positive_costs if positive_costs else costs
+        if not final_costs:
+            continue
+
+        min_purchase_cost = min(final_costs)
+        max_purchase_cost = max(final_costs)
+        if max_purchase_cost <= Decimal("0.00"):
+            continue
+
+        lce_items = list(
+            LCEEstimateItem.objects.filter(item_code=item_master).select_related("lce_estimate")
+        )
+        if not lce_items:
+            continue
+
+        wip_projects = check_lce_item_wip_usage(item_master)
+
+        for lce_item in lce_items:
+            existing_actual_cost = Decimal(str(lce_item.actual_cost or 0)).quantize(Decimal("0.01"))
+            existing_lce_cost = Decimal(str(lce_item.lce_cost or 0)).quantize(Decimal("0.01"))
+
+            if existing_actual_cost < max_purchase_cost:
+                qty = Decimal(str(lce_item.quantity if lce_item.quantity not in (None, "") else 1))
+                new_total_cost = (max_purchase_cost * qty).quantize(Decimal("0.01"))
+
+                LCEEstimateItem.objects.filter(pk=lce_item.pk).update(
+                    min_cost=min_purchase_cost,
+                    max_cost=max_purchase_cost,
+                    actual_cost=max_purchase_cost,
+                    total_cost=new_total_cost,
+                )
+
+                new_lce_cost = existing_lce_cost
+                if lce_item.lce_estimate:
+                    recalc_map = _recalculate_lce_estimate_from_items(lce_item.lce_estimate)
+                    new_lce_cost = recalc_map.get(lce_item.pk, existing_lce_cost)
+                    if lce_item.lce_estimate.item_code_id == item_master.pk:
+                        LCEEstimate.objects.filter(pk=lce_item.lce_estimate_id).update(
+                            min_cost=min_purchase_cost,
+                            max_cost=max_purchase_cost,
+                            actual_cost=max_purchase_cost,
+                            total_cost=new_total_cost,
+                            lce_cost=new_lce_cost,
+                        )
+
+                # Update downstream WIP Project Quotations and Project Costings
+                item_q = Q(item_code=item_master) | Q(item_code__item_code_ref__item_code__iexact=item_master.item_code)
+                for qi in ProjectQuotationItemInfo.objects.filter(
+                    item_q,
+                    quotation_number__status__status_name__iexact="Work In Progress",
+                ):
+                    qi.cost_per_qty = new_lce_cost
+                    qi.save()
+
+                for ci in ProjectCostingItemInfo.objects.filter(
+                    item_q,
+                    costing_id__status__status_name__iexact="Work In Progress",
+                ):
+                    ci.cost_per_qty = new_lce_cost
+                    ci.save()
+
+                updates.append({
+                    "item_code": item_master.item_code,
+                    "item_name": sp_item.item_name or item_master.item_name,
+                    "lce_id": lce_item.lce_estimate_id,
+                    "lce_code": f"LCE_{lce_item.lce_estimate_id:03d}" if lce_item.lce_estimate_id else "",
+                    "old_actual_cost": str(existing_actual_cost),
+                    "new_actual_cost": str(max_purchase_cost),
+                    "min_purchase_cost": str(min_purchase_cost),
+                    "max_purchase_cost": str(max_purchase_cost),
+                    "old_lce_cost": str(existing_lce_cost),
+                    "new_lce_cost": str(new_lce_cost),
+                    "wip_projects": wip_projects,
+                })
+            else:
+                # Keep min/max purchase bounds up to date
+                if lce_item.min_cost != min_purchase_cost or lce_item.max_cost != max_purchase_cost:
+                    LCEEstimateItem.objects.filter(pk=lce_item.pk).update(
+                        min_cost=min_purchase_cost,
+                        max_cost=max_purchase_cost,
+                    )
+
+    return updates
+
+
 def _sync_items(stock_purchase, items_payload):
     existing_items = list(stock_purchase.items.all())
     existing_by_id = {item.id: item for item in existing_items}
@@ -1012,11 +1197,135 @@ def create_stock_purchase_api_view(request):
             from .place_stock_order_api import update_po_status_from_grn
             update_po_status_from_grn(po)
         sync_all_master_item_physical_qty()
+        lce_cost_updates = _sync_lce_cost_on_purchase(saved_items)
     except ValueError as exc:
         obj.delete()
         return JsonResponse({"message": str(exc)}, status=400)
 
-    return JsonResponse({"success": True, "stock_purchase": _serialize(obj)}, status=201)
+    return JsonResponse({"success": True, "stock_purchase": _serialize(obj), "lce_cost_updates": lce_cost_updates}, status=201)
+
+
+def _get_stock_purchase_downstream_details(obj):
+    details = []
+    purchase_items = list(
+        obj.items.select_related("item_code__item_code_ref", "lce_estimate", "lca_actuals").all()
+    )
+    purchase_item_ids = [sp.id for sp in purchase_items]
+    master_item_ids = [sp.item_code_id for sp in purchase_items if sp.item_code_id]
+    code_by_master_id = {
+        sp.item_code_id: (sp.item_code.item_code if sp.item_code else sp.item_name)
+        for sp in purchase_items
+        if sp.item_code_id
+    }
+
+    # 1. Direct links on StockPurchaseItem (LCE, LCA)
+    for sp in purchase_items:
+        grn = sp.grn_number or f"GRN#{sp.id}"
+        code_label = (sp.item_code.item_code if sp.item_code else sp.item_name) or "Item"
+        if sp.lce_estimate_id:
+            details.append(f"{grn} ({code_label}): Linked in LCE_{sp.lce_estimate_id:03d}")
+        if sp.lca_actuals_id:
+            details.append(f"{grn} ({code_label}): Linked in LCA #{sp.lca_actuals_id}")
+
+    # 2. Project Costing Allocations & Direct Costing Item links to these purchase items
+    if purchase_item_ids:
+        allocs = (
+            ProjectCostingItemAllocation.objects.filter(purchase_item_id__in=purchase_item_ids)
+            .select_related("costing_item__costing_id__project", "purchase_item__item_code__item_code_ref")[:20]
+        )
+        for alloc in allocs:
+            ci = getattr(alloc, "costing_item", None)
+            cs = getattr(ci, "costing_id", None) if ci else None
+            proj_code = getattr(getattr(cs, "project", None), "project_id", "") or getattr(cs, "costing_id", "") or f"Costing #{getattr(cs, 'id', '')}"
+            grn = getattr(alloc.purchase_item, "grn_number", "") or f"GRN#{alloc.purchase_item_id}"
+            details.append(f"{grn}: Allocated to Project Costing {proj_code}")
+
+        direct_cost_items = (
+            ProjectCostingItemInfo.objects.filter(purchase_item_id__in=purchase_item_ids)
+            .select_related("costing_id__project", "purchase_item")[:20]
+        )
+        for ci in direct_cost_items:
+            cs = getattr(ci, "costing_id", None)
+            proj_code = getattr(getattr(cs, "project", None), "project_id", "") or getattr(cs, "costing_id", "") or f"Costing #{getattr(cs, 'id', '')}"
+            grn = getattr(ci.purchase_item, "grn_number", "") or f"GRN#{ci.purchase_item_id}"
+            details.append(f"{grn}: Linked in Project Costing {proj_code}")
+
+    # 3. Item Master downstream references (LCEEstimateItem, ProjectCosting, ProjectQuotation, Templates, Manufacture)
+    if master_item_ids:
+        for li in LCEEstimateItem.objects.filter(item_code_id__in=master_item_ids).select_related("lce_estimate")[:25]:
+            code_label = code_by_master_id.get(li.item_code_id, f"Item #{li.item_code_id}")
+            details.append(f"Item {code_label}: Referenced in LCE_{li.lce_estimate_id:03d}")
+
+        for ci in (
+            ProjectCostingItemInfo.objects.filter(item_code_id__in=master_item_ids)
+            .select_related("costing_id__project")[:20]
+        ):
+            cs = getattr(ci, "costing_id", None)
+            proj_code = getattr(getattr(cs, "project", None), "project_id", "") or getattr(cs, "costing_id", "") or f"Costing #{getattr(cs, 'id', '')}"
+            code_label = code_by_master_id.get(ci.item_code_id, f"Item #{ci.item_code_id}")
+            details.append(f"Item {code_label}: Referenced in Project Costing {proj_code}")
+
+        try:
+            from ..sub_models.project_quotation_items_mod import ProjectQuotationItemInfo
+            for qi in (
+                ProjectQuotationItemInfo.objects.filter(item_code_id__in=master_item_ids)
+                .select_related("quotation_number__project")[:20]
+            ):
+                qs = getattr(qi, "quotation_number", None)
+                proj_code = getattr(getattr(qs, "project", None), "project_id", "") or getattr(qs, "quotation_number", "") or f"Quotation #{getattr(qs, 'id', '')}"
+                code_label = code_by_master_id.get(qi.item_code_id, f"Item #{qi.item_code_id}")
+                details.append(f"Item {code_label}: Referenced in Project Quotation {proj_code}")
+        except Exception:
+            pass
+
+        try:
+            from ..sub_models.project_template import ProjectTemplateItem
+            for ti in ProjectTemplateItem.objects.filter(item_code_id__in=master_item_ids).select_related("template")[:15]:
+                code_label = code_by_master_id.get(ti.item_code_id, f"Item #{ti.item_code_id}")
+                t_name = ti.template.name if ti.template else "Template"
+                details.append(f"Item {code_label}: Referenced in Project Template '{t_name}'")
+        except Exception:
+            pass
+
+        try:
+            from ..sub_models.stock_manufacture import StockManufactureItem
+            for sm in StockManufactureItem.objects.filter(item_code_id__in=master_item_ids)[:15]:
+                code_label = code_by_master_id.get(sm.item_code_id, f"Item #{sm.item_code_id}")
+                details.append(f"Item {code_label}: Referenced in Stock Manufacture ({sm.item_name})")
+        except Exception:
+            pass
+
+    seen = set()
+    deduped = []
+    for d in details:
+        if d not in seen:
+            seen.add(d)
+            deduped.append(d)
+    return deduped
+
+
+@require_GET
+def check_stock_purchase_downstream_api_view(request, pk):
+    na = _ensure_authenticated(request)
+    if na:
+        return na
+
+    obj = StockPurchaseVendorDetail.objects.filter(pk=pk).first()
+    if not obj:
+        return JsonResponse({"message": "Stock purchase record not found."}, status=404)
+
+    details = _get_stock_purchase_downstream_details(obj)
+    has_downstream = len(details) > 0
+    return JsonResponse({
+        "has_downstream": has_downstream,
+        "details": details,
+        "purchase_id": obj.purchase_id or f"SP{obj.pk:05d}",
+        "message": (
+            f"Stock Purchase '{obj.purchase_id or obj.pk}' cannot be deleted because purchased item(s) are referenced downstream."
+            if has_downstream
+            else "No downstream dependencies found."
+        ),
+    })
 
 
 @require_http_methods(['GET', 'PATCH', 'DELETE'])
@@ -1044,6 +1353,14 @@ def stock_purchase_detail_api_view(request, pk):
         return JsonResponse({'stock_purchase': _serialize(obj)})
 
     if request.method == 'DELETE':
+        downstream_details = _get_stock_purchase_downstream_details(obj)
+        if downstream_details:
+            return JsonResponse({
+                "has_downstream": True,
+                "message": f"Stock Purchase '{obj.purchase_id or obj.pk}' cannot be deleted because purchased item(s) are referenced downstream.",
+                "details": downstream_details,
+            }, status=400)
+
         po = obj.purchase_order
         obj.delete()
         if po:
@@ -1075,6 +1392,7 @@ def stock_purchase_detail_api_view(request, pk):
     obj.save()
 
     # Update items if provided
+    lce_cost_updates = []
     items_payload = p.get("items")
     if isinstance(items_payload, list):
         try:
@@ -1137,10 +1455,11 @@ def stock_purchase_detail_api_view(request, pk):
             if old_po and old_po != obj.purchase_order:
                 update_po_status_from_grn(old_po)
             sync_all_master_item_physical_qty()
+            lce_cost_updates = _sync_lce_cost_on_purchase(saved_items)
         except ValueError as exc:
             return JsonResponse({"message": str(exc)}, status=400)
 
-    return JsonResponse({'success': True, 'stock_purchase': _serialize(obj)})
+    return JsonResponse({'success': True, 'stock_purchase': _serialize(obj), 'lce_cost_updates': lce_cost_updates})
 
 
 @require_GET
