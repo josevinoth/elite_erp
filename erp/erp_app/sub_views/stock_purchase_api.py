@@ -709,25 +709,113 @@ def _recalculate_lce_estimates(estimate_ids):
             StockPurchaseItem.objects.bulk_update(linked_items, ["lce_cost"])
 
 
+def _recalculate_lce_estimate_from_items(estimate):
+    """Recalculates an LCEEstimate's totals and all its LCEEstimateItem lce_cost values."""
+    items = list(LCEEstimateItem.objects.filter(lce_estimate=estimate))
+    if not items:
+        return {}
+
+    ex_works = sum(
+        (
+            Decimal(str(it.actual_cost or 0))
+            * Decimal(str(it.quantity if it.quantity not in (None, "") else 1))
+            for it in items
+        ),
+        Decimal("0"),
+    ).quantize(Decimal("0.01"))
+
+    estimate.ex_works_material_cost = ex_works
+    estimate.total_supplier_price = (
+        ex_works
+        + Decimal(str(estimate.packing_charges or 0))
+        + Decimal(str(estimate.documentation or 0))
+        + Decimal(str(estimate.other_charges_1 or 0))
+        + Decimal(str(estimate.other_charges_2 or 0))
+        + Decimal(str(estimate.other_charges_3 or 0))
+        + Decimal(str(estimate.other_charges_4 or 0))
+    )
+    estimate.advance_payment_value_omr = Decimal(str(estimate.advance_payment_value or 0)) * Decimal(str(estimate.bank_exchange_rate or 0))
+    estimate.balance_payment_value = estimate.total_supplier_price - Decimal(str(estimate.advance_payment_value or 0))
+    bal_rate = Decimal(str(getattr(estimate, "bank_exchange_rate_balance", None) or 0))
+    estimate.balance_payment_value_omr = estimate.balance_payment_value * bal_rate
+    estimate.total_supplier_price_omr = estimate.advance_payment_value_omr + estimate.balance_payment_value_omr
+    estimate.total = (
+        estimate.total_supplier_price_omr
+        + Decimal(str(estimate.bank_muscat_charge_advance_payment or 0))
+        + Decimal(str(estimate.bank_muscat_charge_balance_payment or 0))
+        + Decimal(str(estimate.freight_charge or 0))
+        + Decimal(str(estimate.customs_duty_omr or 0))
+        + Decimal(str(estimate.oman_customs_boe_charge_omr or 0))
+        + Decimal(str(estimate.rop_customs_inspection_charge or 0))
+        + Decimal(str(estimate.unloading_charge_muscat_stores_1 or 0))
+        + Decimal(str(estimate.unloading_charge_muscat_stores_2 or 0))
+        + Decimal(str(estimate.loading_charge_muscat_stores_delivery or 0))
+    )
+    estimate.save(update_fields=[
+        "ex_works_material_cost",
+        "total_supplier_price",
+        "advance_payment_value_omr",
+        "balance_payment_value",
+        "balance_payment_value_omr",
+        "total_supplier_price_omr",
+        "total",
+        "updated_at",
+    ])
+
+    cost_factor = (Decimal(str(estimate.total)) / ex_works) if ex_works else Decimal("0")
+    new_lce_cost_by_pk = {}
+    for it in items:
+        it.lce_cost = (Decimal(str(it.actual_cost or 0)) * cost_factor).quantize(Decimal("0.01")) if cost_factor else Decimal("0.00")
+        new_lce_cost_by_pk[it.pk] = it.lce_cost
+    LCEEstimateItem.objects.bulk_update(items, ["lce_cost"])
+    return new_lce_cost_by_pk
+
+
 def _sync_lce_cost_on_purchase(saved_items):
     """
-    When an item is purchased, check if it is linked in any LCE and downstream
-    to any Work In Progress costing/quotation.
-    The LCE cost of any item must be >= the purchase unit cost.
-    If existing LCE cost < purchase unit cost, update the LCE cost and return
-    notification details to inform the user.
+    When purchase items are created/updated:
+    - Compare unit cost across ALL purchases for each item code (min & max).
+    - Check if the item is linked in any LCEEstimateItem.
+    - Keep min_cost / max_cost synced on LCEEstimateItem.
+    - If LCE actual_cost < max_purchase_cost:
+      1. Update LCE actual_cost to max_purchase_cost and recalculate LCE totals & lce_cost.
+      2. Update any downstream Work In Progress (WIP) Project Quotation / Costing items.
+      3. Return notification details so the user is informed.
     """
     from .lce_estimate_api import check_lce_item_wip_usage
+    from ..sub_models.project_quotation_items_mod import ProjectQuotationItemInfo
 
     updates = []
-    seen_lce_item_pks = set()
+    seen_master_ids = set()
 
     for sp_item in saved_items or []:
         item_master = getattr(sp_item, "item_code", None)
-        if not item_master:
+        if not item_master or item_master.pk in seen_master_ids:
             continue
-        purchase_cost = Decimal(str(getattr(sp_item, "unit_price", 0) or 0)).quantize(Decimal("0.01"))
-        if purchase_cost <= Decimal("0.00"):
+        seen_master_ids.add(item_master.pk)
+
+        all_purchases = StockPurchaseItem.objects.filter(
+            Q(item_code=item_master)
+            | Q(item_code__item_code_ref__item_code__iexact=item_master.item_code)
+        )
+        costs = []
+        for r in all_purchases:
+            if r.unit_price not in (None, "") and Decimal(str(r.unit_price)) > 0:
+                costs.append(Decimal(str(r.unit_price)).quantize(Decimal("0.01")))
+            elif r.unit_price not in (None, ""):
+                costs.append(Decimal(str(r.unit_price)).quantize(Decimal("0.01")))
+            elif r.total_price and (r.purchase_qty or r.quantity) > 0:
+                received_qty = Decimal(str(r.purchase_qty or r.quantity))
+                costs.append((Decimal(str(r.total_price)) / received_qty).quantize(Decimal("0.01")))
+
+        positive_costs = [c for c in costs if c > Decimal("0.00")]
+        final_costs = positive_costs if positive_costs else costs
+        if not final_costs:
+            continue
+
+        min_purchase_cost = min(final_costs)
+        max_purchase_cost = max(final_costs)
+        if max_purchase_cost <= Decimal("0.00"):
             continue
 
         lce_items = list(
@@ -737,28 +825,71 @@ def _sync_lce_cost_on_purchase(saved_items):
             continue
 
         wip_projects = check_lce_item_wip_usage(item_master)
-        if not wip_projects:
-            continue
 
         for lce_item in lce_items:
-            if lce_item.pk in seen_lce_item_pks:
-                continue
+            existing_actual_cost = Decimal(str(lce_item.actual_cost or 0)).quantize(Decimal("0.01"))
             existing_lce_cost = Decimal(str(lce_item.lce_cost or 0)).quantize(Decimal("0.01"))
-            if existing_lce_cost < purchase_cost:
-                seen_lce_item_pks.add(lce_item.pk)
-                LCEEstimateItem.objects.filter(pk=lce_item.pk).update(lce_cost=purchase_cost)
-                if lce_item.lce_estimate_id and lce_item.lce_estimate.item_code_id == item_master.pk:
-                    LCEEstimate.objects.filter(pk=lce_item.lce_estimate_id).update(lce_cost=purchase_cost)
+
+            if existing_actual_cost < max_purchase_cost:
+                qty = Decimal(str(lce_item.quantity if lce_item.quantity not in (None, "") else 1))
+                new_total_cost = (max_purchase_cost * qty).quantize(Decimal("0.01"))
+
+                LCEEstimateItem.objects.filter(pk=lce_item.pk).update(
+                    min_cost=min_purchase_cost,
+                    max_cost=max_purchase_cost,
+                    actual_cost=max_purchase_cost,
+                    total_cost=new_total_cost,
+                )
+
+                new_lce_cost = existing_lce_cost
+                if lce_item.lce_estimate:
+                    recalc_map = _recalculate_lce_estimate_from_items(lce_item.lce_estimate)
+                    new_lce_cost = recalc_map.get(lce_item.pk, existing_lce_cost)
+                    if lce_item.lce_estimate.item_code_id == item_master.pk:
+                        LCEEstimate.objects.filter(pk=lce_item.lce_estimate_id).update(
+                            min_cost=min_purchase_cost,
+                            max_cost=max_purchase_cost,
+                            actual_cost=max_purchase_cost,
+                            total_cost=new_total_cost,
+                            lce_cost=new_lce_cost,
+                        )
+
+                # Update downstream WIP Project Quotations and Project Costings
+                item_q = Q(item_code=item_master) | Q(item_code__item_code_ref__item_code__iexact=item_master.item_code)
+                for qi in ProjectQuotationItemInfo.objects.filter(
+                    item_q,
+                    quotation_number__status__status_name__iexact="Work In Progress",
+                ):
+                    qi.cost_per_qty = new_lce_cost
+                    qi.save()
+
+                for ci in ProjectCostingItemInfo.objects.filter(
+                    item_q,
+                    costing_id__status__status_name__iexact="Work In Progress",
+                ):
+                    ci.cost_per_qty = new_lce_cost
+                    ci.save()
+
                 updates.append({
                     "item_code": item_master.item_code,
                     "item_name": sp_item.item_name or item_master.item_name,
                     "lce_id": lce_item.lce_estimate_id,
                     "lce_code": f"LCE_{lce_item.lce_estimate_id:03d}" if lce_item.lce_estimate_id else "",
+                    "old_actual_cost": str(existing_actual_cost),
+                    "new_actual_cost": str(max_purchase_cost),
+                    "min_purchase_cost": str(min_purchase_cost),
+                    "max_purchase_cost": str(max_purchase_cost),
                     "old_lce_cost": str(existing_lce_cost),
-                    "purchase_cost": str(purchase_cost),
-                    "new_lce_cost": str(purchase_cost),
+                    "new_lce_cost": str(new_lce_cost),
                     "wip_projects": wip_projects,
                 })
+            else:
+                # Keep min/max purchase bounds up to date
+                if lce_item.min_cost != min_purchase_cost or lce_item.max_cost != max_purchase_cost:
+                    LCEEstimateItem.objects.filter(pk=lce_item.pk).update(
+                        min_cost=min_purchase_cost,
+                        max_cost=max_purchase_cost,
+                    )
 
     return updates
 

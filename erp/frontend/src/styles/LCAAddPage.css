@@ -28,6 +28,12 @@
   border-color: #cbd5e1;
 }
 
+/* Expanded by 30% for Linked Purchase Invoice Items & Linked Purchase Items (matches LCE) */
+.lca-card.lca-card--items {
+  width: 91%;
+  max-width: 1260px;
+}
+
 /* ── Single-column field layout inside the card matching list ── */
 .lca-fields-grid {
   display: flex;

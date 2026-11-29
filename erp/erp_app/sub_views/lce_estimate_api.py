@@ -307,8 +307,8 @@ def _save_lce_items(estimate, items_payload):
         stats = _calculate_item_purchase_stats(master_item)
         auto_min = Decimal(stats["min_cost"])
         auto_max = Decimal(stats["max_cost"])
-        min_cost = _to_decimal(row.get("min_cost"), auto_min)
-        max_cost = _to_decimal(row.get("max_cost"), auto_max)
+        min_cost = auto_min if auto_min > Decimal("0") else _to_decimal(row.get("min_cost"), auto_min)
+        max_cost = auto_max if auto_max > Decimal("0") else _to_decimal(row.get("max_cost"), auto_max)
         user_actual = row.get("actual_cost")
         actual_cost = _to_decimal(user_actual, max_cost or min_cost)
         if actual_cost == Decimal("0") and (max_cost > Decimal("0") or min_cost > Decimal("0")):
@@ -503,15 +503,41 @@ def _serialize(obj):
     settlements = list(obj.balance_settlements.select_related("foreign_currency").all())
     settled_total = sum((Decimal(str(row.value or 0)) for row in settlements), Decimal("0"))
     pending_total = ex_works_total - settled_total
-    serialized_items = [
-        {
+    estimate_items = list(
+        obj.items.select_related("item_code__item_code_ref", "item_code__item_category").all()
+    )
+    master_ids = [it.item_code_id for it in estimate_items if it.item_code_id]
+    purchase_costs_by_master = {}
+    if master_ids:
+        for sp in StockPurchaseItem.objects.filter(item_code_id__in=master_ids).only(
+            "item_code_id", "unit_price", "total_price", "purchase_qty", "quantity"
+        ):
+            val = None
+            if sp.unit_price not in (None, "") and Decimal(str(sp.unit_price)) > 0:
+                val = Decimal(str(sp.unit_price)).quantize(Decimal("0.01"))
+            elif sp.unit_price not in (None, ""):
+                val = Decimal(str(sp.unit_price)).quantize(Decimal("0.01"))
+            elif sp.total_price and (sp.purchase_qty or sp.quantity) > 0:
+                rq = Decimal(str(sp.purchase_qty or sp.quantity))
+                val = (Decimal(str(sp.total_price)) / rq).quantize(Decimal("0.01"))
+            if val is not None:
+                purchase_costs_by_master.setdefault(sp.item_code_id, []).append(val)
+
+    serialized_items = []
+    for it in estimate_items:
+        raw_costs = purchase_costs_by_master.get(it.item_code_id, [])
+        pos_costs = [c for c in raw_costs if c > Decimal("0.00")]
+        final_costs = pos_costs if pos_costs else raw_costs
+        live_min = min(final_costs) if final_costs else it.min_cost
+        live_max = max(final_costs) if final_costs else it.max_cost
+        serialized_items.append({
             "id": it.id,
             "item_code_id": it.item_code_id,
             "item_code": it.item_code.item_code if it.item_code else "",
             "item_name": it.item_name or (it.item_code.item_name if it.item_code else ""),
             "item_category": it.item_category or (getattr(it.item_code.item_category, "name", "") if it.item_code and it.item_code.item_category else ""),
-            "min_cost": str(it.min_cost),
-            "max_cost": str(it.max_cost),
+            "min_cost": str(live_min),
+            "max_cost": str(live_max),
             "actual_cost": str(it.actual_cost),
             "quantity": str(it.quantity if it.quantity not in (None, "") else Decimal("1")),
             "total_cost": str(
@@ -520,9 +546,7 @@ def _serialize(obj):
                 else (it.actual_cost * (it.quantity if it.quantity not in (None, "") else Decimal("1"))).quantize(Decimal("0.01"))
             ),
             "lce_cost": str(it.lce_cost or ((it.actual_cost * cost_factor).quantize(Decimal("0.01")) if cost_factor else "0.00")),
-        }
-        for it in obj.items.select_related("item_code__item_code_ref", "item_code__item_category").all()
-    ]
+        })
     return {
         "id": obj.id,
         "lce_id": f"LCE_{obj.id:03d}",

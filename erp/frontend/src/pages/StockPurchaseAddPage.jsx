@@ -1688,7 +1688,7 @@ function StockPurchaseAddPage() {
             >
                 <div style={{ display: "flex", flexDirection: "column", gap: "0.85rem" }}>
                     <p style={{ margin: 0, fontSize: "0.9rem", color: "#334155", lineHeight: 1.5 }}>
-                        The following purchased item(s) are linked to an LCE and downstream Work In Progress (WIP) costing/quotation. Because the existing LCE cost was less than the new purchase unit cost, the LCE cost has been updated to match the purchase cost:
+                        The following purchased item(s) are linked in LCE and had an LCE Actual Cost lower than the maximum purchase unit cost. The LCE Actual Cost, LCE Cost, and any Work In Progress (WIP) Quotations / Costings have been updated:
                     </p>
                     <div style={{ display: "flex", flexDirection: "column", gap: "0.65rem", maxHeight: "320px", overflowY: "auto" }}>
                         {(lceCostAlertModal.updates || []).map((upd, idx) => (
@@ -1706,18 +1706,28 @@ function StockPurchaseAddPage() {
                                     {upd.item_code} — {upd.item_name} ({upd.lce_code})
                                 </div>
                                 <div style={{ color: "#334155", marginBottom: "0.25rem" }}>
-                                    Previous LCE Cost: <strong>{upd.old_lce_cost}</strong> &rarr;{" "}
-                                    New Purchase / LCE Cost:{" "}
+                                    Actual Cost: <strong>{upd.old_actual_cost}</strong> &rarr;{" "}
+                                    <strong style={{ color: "#0f766e" }}>{upd.new_actual_cost}</strong>{" "}
+                                    <span style={{ color: "#64748b", fontSize: "0.8rem" }}>
+                                        (Max Purchase Cost: {upd.max_purchase_cost})
+                                    </span>
+                                </div>
+                                <div style={{ color: "#334155", marginBottom: "0.25rem" }}>
+                                    LCE Cost: <strong>{upd.old_lce_cost}</strong> &rarr;{" "}
                                     <strong style={{ color: "#0f766e" }}>{upd.new_lce_cost}</strong>
                                 </div>
                                 {Array.isArray(upd.wip_projects) && upd.wip_projects.length > 0 ? (
                                     <div style={{ fontSize: "0.8rem", color: "#64748b" }}>
-                                        <strong>Affected WIP:</strong>{" "}
+                                        <strong>Updated WIP Costing / Quotation:</strong>{" "}
                                         {upd.wip_projects
                                             .map((p) => `${p.project_code || p.reference} (${p.stage})`)
                                             .join(", ")}
                                     </div>
-                                ) : null}
+                                ) : (
+                                    <div style={{ fontSize: "0.8rem", color: "#64748b" }}>
+                                        No active WIP Costing / Quotation found for this item.
+                                    </div>
+                                )}
                             </div>
                         ))}
                     </div>

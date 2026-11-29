@@ -1094,8 +1094,9 @@ export async function listLcaActuals() {
   return parseJson(res);
 }
 
-export async function listLcaMeta() {
-  const res = await fetch("/api/lca/meta/", { credentials: "include" });
+export async function listLcaMeta(lcaId = null) {
+  const url = lcaId ? `/api/lca/meta/?lca_id=${encodeURIComponent(lcaId)}` : "/api/lca/meta/";
+  const res = await fetch(url, { credentials: "include" });
   return parseJson(res);
 }
 
