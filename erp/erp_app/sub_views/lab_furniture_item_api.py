@@ -146,13 +146,7 @@ def _format_qty_number(val):
         return 0
 
 
-def _serialize(
-    obj,
-    calculated_total_reqd=None,
-    calculated_ordered_qty=None,
-    calculated_physical_qty=None,
-    calculated_consumed_qty=None,
-):
+def _serialize(obj, calculated_total_reqd=None, calculated_ordered_qty=None, calculated_physical_qty=None):
     item_category_id = getattr(obj, "item_category_id", None)
     uom_id = getattr(obj, "uom_id", None)
     item_type_id = getattr(obj, "item_type_id", None)
@@ -973,12 +967,7 @@ def list_lab_furniture_items_api_view(request):
                     po_totals_by_id.get(row.pk)
                     or po_totals_by_code.get((row.item_code or "").strip().upper(), Decimal("0"))
                 ),
-                calculated_physical_qty=max(
-                    _to_decimal(row.purchased_qty_total, "0")
-                    - consumed_totals.get(row.pk, Decimal("0")),
-                    Decimal("0"),
-                ),
-                calculated_consumed_qty=consumed_totals.get(row.pk, Decimal("0")),
+                calculated_physical_qty=row.available_qty,
             )
             for row in rows
         ]
