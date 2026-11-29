@@ -17,6 +17,7 @@ import {
 } from "../services/crudApi";
 import { getSessionUser } from "../services/sessionUser";
 import { Card, CardHeader, CardBody } from "../components/Card";
+import ConfirmPopupModal from "../components/ConfirmPopupModal";
 import "../styles/LCAAddPage.css";
 
 const OTHER_CHARGE_FIELDS = [
@@ -215,73 +216,42 @@ function PurchaseItemModal({
   };
 
   return (
-    <div
-      className="modal-backdrop-custom"
-      style={{
-        position: "fixed",
-        top: 0,
-        left: 0,
-        right: 0,
-        bottom: 0,
-        backgroundColor: "rgba(0,0,0,0.5)",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        zIndex: 1050,
+    <ConfirmPopupModal
+      open={true}
+      title="Select Purchase Items for LCA"
+      type="info"
+      maxWidth="1120px"
+      confirmLabel={`Confirm Selection (${selectedIds.size})`}
+      cancelLabel="Cancel"
+      onConfirm={() => {
+        onConfirm(Array.from(selectedIds));
+        onClose();
       }}
+      onCancel={onClose}
     >
-      <div
-        className="modal-dialog-custom"
-        style={{
-          background: "#fff",
-          borderRadius: "8px",
-          width: "90%",
-          maxWidth: "1000px",
-          maxHeight: "85vh",
-          display: "flex",
-          flexDirection: "column",
-          boxShadow: "0 10px 25px rgba(0,0,0,0.2)",
-        }}
-      >
+      <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
         <div
           style={{
-            padding: "1rem 1.25rem",
-            borderBottom: "1px solid #e2e8f0",
             display: "flex",
-            justifyContent: "space-between",
             alignItems: "center",
+            gap: "0.5rem",
+            flexWrap: "wrap",
+            paddingBottom: "0.65rem",
+            borderBottom: "1px solid #e2e8f0",
           }}
         >
-          <h5 style={{ margin: 0, fontWeight: 600 }}>Select Purchase Items for LCA</h5>
-          <button
-            type="button"
-            className="btn-close"
-            aria-label="Close"
-            onClick={onClose}
-            style={{
-              background: "transparent",
-              border: "none",
-              fontSize: "1.25rem",
-              cursor: "pointer",
-            }}
-          >
-            &times;
-          </button>
-        </div>
-
-        <div style={{ padding: "0.75rem 1.25rem", borderBottom: "1px solid #e2e8f0", display: "flex", gap: "0.5rem" }}>
           <button type="button" className="crud-add-btn" onClick={handleSelectAll}>
             Select All Available
           </button>
           <button type="button" className="crud-add-btn crud-add-btn--neutral" onClick={handleClearAll}>
             Clear Selection
           </button>
-          <span style={{ marginLeft: "auto", alignSelf: "center", fontSize: "0.85rem", color: "#64748b" }}>
+          <span style={{ marginLeft: "auto", fontSize: "0.85rem", color: "#64748b" }}>
             {selectedIds.size} of {items.length} items selected
           </span>
         </div>
 
-        <div style={{ padding: "1rem 1.25rem", overflowY: "auto", flex: 1 }}>
+        <div style={{ maxHeight: "52vh", overflowY: "auto", overflowX: "auto", border: "1px solid #e2e8f0", borderRadius: "6px" }}>
           <table className="users-table">
             <thead>
               <tr>
@@ -291,9 +261,10 @@ function PurchaseItemModal({
                 <th>Purchase Date</th>
                 <th>Invoice No.</th>
                 <th>Item Code</th>
+                <th>Unit Price ({selectedForeignCurrencyCode})</th>
+                <th>Purchase Qty</th>
                 <th>Total Price ({selectedForeignCurrencyCode})</th>
                 <th>Total Price After Tax / Unit ({selectedForeignCurrencyCode})</th>
-                <th>Status</th>
               </tr>
             </thead>
             <tbody>
@@ -309,6 +280,7 @@ function PurchaseItemModal({
                       backgroundColor: isLinkedOther ? "#f1f5f9" : "transparent",
                       opacity: isLinkedOther ? 0.6 : 1,
                     }}
+                    title={isLinkedOther ? `Already linked to LCA #${item.lca_actuals_id}` : ""}
                   >
                     <td>
                       <input
@@ -329,51 +301,18 @@ function PurchaseItemModal({
                         {item.item_category && item.item_category !== "—" ? ` • ${item.item_category}` : ""}
                       </div>
                     </td>
+                    <td>{item.unit_price ?? "0.00"}</td>
+                    <td>{item.purchase_qty ?? item.quantity ?? "0"}</td>
                     <td>{item.total_price}</td>
                     <td>{calculatePriceAfterTaxPerUnit(item)}</td>
-                    <td>
-                      {isLinkedOther ? (
-                        <span className="vendor-card__badge" style={{ fontSize: "0.7rem", backgroundColor: "#dc2626" }}>
-                          Linked to LCA #{item.lca_actuals_id}
-                        </span>
-                      ) : (
-                        <span className="vendor-card__badge" style={{ fontSize: "0.7rem" }}>
-                          Available
-                        </span>
-                      )}
-                    </td>
                   </tr>
                 );
               })}
             </tbody>
           </table>
         </div>
-
-        <div
-          style={{
-            padding: "0.75rem 1.25rem",
-            borderTop: "1px solid #e2e8f0",
-            display: "flex",
-            justifyContent: "flex-end",
-            gap: "0.5rem",
-          }}
-        >
-          <button type="button" className="modal-btn modal-btn--cancel" onClick={onClose}>
-            Cancel
-          </button>
-          <button
-            type="button"
-            className="crud-add-btn"
-            onClick={() => {
-              onConfirm(Array.from(selectedIds));
-              onClose();
-            }}
-          >
-            Confirm Selection ({selectedIds.size})
-          </button>
-        </div>
       </div>
-    </div>
+    </ConfirmPopupModal>
   );
 }
 
@@ -408,11 +347,11 @@ function LCAAddPage() {
 
     const initMeta = async () => {
       try {
-        const meta = await listLcaMeta();
+        const meta = await listLcaMeta(lcaId);
         if (!alive) return;
         setCurrencies(Array.isArray(meta?.currencies) ? meta.currencies : []);
         setChargeTypeOptions(Array.isArray(meta?.charge_types) ? meta.charge_types : []);
-        if (Array.isArray(meta?.stock_purchases) && meta.stock_purchases.length) {
+        if (Array.isArray(meta?.stock_purchases)) {
           const options = meta.stock_purchases.map((sp) => ({
             value: sp.id,
             label: sp.label || `${sp.purchase_number || `SPV${String(sp.id).padStart(4, "0")}`}${sp.invoice_number ? ` | Inv: ${sp.invoice_number}` : ""}`,
@@ -423,6 +362,7 @@ function LCAAddPage() {
         if (!alive) return;
         setCurrencies([]);
         setChargeTypeOptions([]);
+        await initPurchases();
       }
     };
 
@@ -484,7 +424,7 @@ function LCAAddPage() {
       }
     };
 
-    Promise.all([initMeta(), initPurchases(), initRecord()]).finally(() => {
+    Promise.all([initMeta(), initRecord()]).finally(() => {
       if (alive) setLoading(false);
     });
 
@@ -1345,7 +1285,7 @@ function LCAAddPage() {
           </Card>
 
           {/* ========== CARD 3: Linked Purchase Items (Default Closed Accordion) ========== */}
-          <Card className="lca-card mb-3 lca-accordion-card">
+          <Card className="lca-card lca-card--items mb-3 lca-accordion-card">
             <CardHeader
               className="lca-accordion-header"
               onClick={() => setLinkedItemsOpen((prev) => !prev)}
@@ -1498,6 +1438,8 @@ function LCAAddPage() {
                           <th>Purchase Date</th>
                           <th>Invoice No.</th>
                           <th>Item Code</th>
+                          <th>Unit Cost</th>
+                          <th>Qty</th>
                           <th>Total Price</th>
                           <th>Total Price After Tax / Unit</th>
                           <th>LCA COST (OMR)/Unit</th>
@@ -1519,13 +1461,17 @@ function LCAAddPage() {
                               <td>{item.purchase_number || "-"}</td>
                               <td>{item.purchase_date || "-"}</td>
                               <td>{item.invoice_number || "-"}</td>
-                              <td>
+                              <td style={{ whiteSpace: "normal", minWidth: "180px", maxWidth: "230px", overflowWrap: "anywhere" }}>
                                 <div style={{ fontWeight: 600, color: "#0f172a" }}>{item.item_code || "—"}</div>
-                                <div style={{ fontSize: "0.78rem", color: "#64748b", marginTop: "0.15rem", lineHeight: "1.3" }}>
+                                <div style={{ fontSize: "0.78rem", color: "#64748b", marginTop: "0.15rem", lineHeight: "1.3", whiteSpace: "normal" }}>
                                   {item.item_name || ""}
                                   {item.item_category && item.item_category !== "—" ? ` • ${item.item_category}` : ""}
                                 </div>
                               </td>
+                              <td>
+                                {item.unit_price ?? "0.00"} {selectedForeignCurrencyCode}
+                              </td>
+                              <td>{item.purchase_qty ?? item.quantity ?? "0"}</td>
                               <td>
                                 {item.total_price} {selectedForeignCurrencyCode}
                               </td>

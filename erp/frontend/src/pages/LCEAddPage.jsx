@@ -432,6 +432,11 @@ function LCEAddPage() {
     error: "",
   });
 
+  const [belowMaxCostModal, setBelowMaxCostModal] = useState({
+    open: false,
+    rows: [],
+  });
+
   const [balanceSettlements, setBalanceSettlements] = useState([emptySettlementRow(1)]);
   const [nextSettlementRowId, setNextSettlementRowId] = useState(2);
 
@@ -740,7 +745,7 @@ function LCEAddPage() {
     return "";
   };
 
-  const handleConfirmAddItemRow = () => {
+  const handleConfirmAddItemRow = async () => {
     const errMsg = validateManualItemSelection(addItemModal.selectedItemId);
     if (errMsg) {
       setAddItemModal((prev) => ({ ...prev, error: errMsg }));
@@ -758,6 +763,20 @@ function LCEAddPage() {
     const actualVal = toNumber(addItemModal.actualCost);
     const totalCostStr = toFixed(qtyVal * actualVal, 2);
 
+    let minCostStr = "0.00";
+    let maxCostStr = "0.00";
+    try {
+      const data = await getLceItemsCostDetails([master.value]);
+      const fetched =
+        Array.isArray(data?.items) && data.items.length ? data.items[0] : null;
+      if (fetched) {
+        minCostStr = String(fetched.min_cost ?? "0.00");
+        maxCostStr = String(fetched.max_cost ?? "0.00");
+      }
+    } catch {
+      // Fallback to 0.00 if purchase lookup fails
+    }
+
     setItems((prev) => [
       ...prev,
       {
@@ -766,8 +785,8 @@ function LCEAddPage() {
         item_code: master.item_code,
         item_name: master.item_name,
         item_category: master.item_category || "",
-        min_cost: "0.00",
-        max_cost: "0.00",
+        min_cost: minCostStr,
+        max_cost: maxCostStr,
         actual_cost: toFixed(actualVal, 2),
         quantity: qtyStr,
         total_cost: totalCostStr,
@@ -1285,7 +1304,25 @@ function LCEAddPage() {
     [balanceSettlements, form.foreign_currency_id]
   );
 
-  const handleSave = async () => {
+  const handleSave = async (skipBelowMaxCheck = false, itemsOverride = null, formOverride = null) => {
+    const activeItems = Array.isArray(itemsOverride) ? itemsOverride : items;
+    const activeForm = formOverride || form;
+
+    if (skipBelowMaxCheck !== true) {
+      const belowMaxRows = activeItems
+        .filter((r) => (r.item_code_id || r.item_code) && toNumber(r.max_cost) > 0 && toNumber(r.actual_cost) < toNumber(r.max_cost))
+        .map((r) => ({
+          item_code: r.item_code,
+          item_name: r.item_name,
+          actual_cost: String(r.actual_cost ?? "0"),
+          max_cost: String(r.max_cost ?? "0"),
+        }));
+      if (belowMaxRows.length > 0) {
+        setBelowMaxCostModal({ open: true, rows: belowMaxRows });
+        return;
+      }
+    }
+
     setSaving(true);
     setStatus("");
 
@@ -1298,13 +1335,13 @@ function LCEAddPage() {
       )
       .map((row) => ({
         settlement_date: String(row.settlement_date || "").trim() || new Date().toISOString().slice(0, 10),
-        foreign_currency_id: String(row.foreign_currency_id || form.foreign_currency_id || "").trim(),
+        foreign_currency_id: String(row.foreign_currency_id || activeForm.foreign_currency_id || "").trim(),
         payment_amount: row.payment_amount,
         factor: row.factor,
         amount: String(toNumber(row.payment_amount) * toNumber(row.factor)),
       }));
 
-    const itemsPayload = items
+    const itemsPayload = activeItems
       .filter((r) => r.item_code_id || r.item_code)
       .map((r) => {
         const costVal =
@@ -1320,14 +1357,14 @@ function LCEAddPage() {
           actual_cost: r.actual_cost,
           quantity: String(qtyVal),
           total_cost: toFixed(costVal * qtyVal, 2),
-          lce_cost: toFixed(costVal * toNumber(form.cost_factor), 2),
+          lce_cost: toFixed(costVal * toNumber(activeForm.cost_factor), 2),
         };
       });
 
     try {
       const payload = {
         ...Object.fromEntries(
-          EDITABLE_FIELDS.map(([key]) => [key, form[key]])
+          EDITABLE_FIELDS.map(([key]) => [key, activeForm[key]])
         ),
         other_charges_1_type: form.other_charges_1_type || "",
         other_charges_2_type: form.other_charges_2_type || "",
@@ -2559,8 +2596,22 @@ function LCEAddPage() {
                               onChange={(e) =>
                                 handleActualCostChange(row.rowId, e.target.value)
                               }
-                              title="Actual Cost (editable)"
+                              style={
+                                toNumber(row.max_cost) > 0 && toNumber(row.actual_cost) < toNumber(row.max_cost)
+                                  ? { borderColor: "#d97706", backgroundColor: "#fffbeb" }
+                                  : undefined
+                              }
+                              title={
+                                toNumber(row.max_cost) > 0 && toNumber(row.actual_cost) < toNumber(row.max_cost)
+                                  ? `Warning: Actual Cost is below Max Purchase Cost (${row.max_cost})`
+                                  : "Actual Cost (editable)"
+                              }
                             />
+                            {toNumber(row.max_cost) > 0 && toNumber(row.actual_cost) < toNumber(row.max_cost) ? (
+                              <div style={{ fontSize: "0.7rem", color: "#b45309", fontWeight: 600, marginTop: "2px", whiteSpace: "nowrap" }}>
+                                Below Max ({row.max_cost})
+                              </div>
+                            ) : null}
                           </td>
                           <td>
                             <input
@@ -3197,6 +3248,78 @@ function LCEAddPage() {
           >
             Min Cost and Max Cost will be set to <strong>0.00</strong> for manually added items.
           </div>
+        </div>
+      </ConfirmPopupModal>
+
+      {/* Alert Modal when Actual Cost is below Max Purchase Cost */}
+      <ConfirmPopupModal
+        open={belowMaxCostModal.open}
+        title="Actual Cost Below Max Purchase Cost"
+        type="warning"
+        maxWidth="680px"
+        confirmLabel="Proceed & Save Anyway"
+        cancelLabel="Go Back & Adjust"
+        extraActions={
+          <button
+            type="button"
+            className="modal-btn"
+            style={{ background: "#0f766e", color: "#ffffff" }}
+            onClick={() => {
+              const updatedItems = items.map((r) => {
+                if (
+                  (r.item_code_id || r.item_code) &&
+                  toNumber(r.max_cost) > 0 &&
+                  toNumber(r.actual_cost) < toNumber(r.max_cost)
+                ) {
+                  const maxVal = toNumber(r.max_cost);
+                  const qtyVal = getRowQuantity(r);
+                  return {
+                    ...r,
+                    actual_cost: toFixed(maxVal, 2),
+                    total_cost: toFixed(maxVal * qtyVal, 2),
+                    lce_cost: toFixed(maxVal * toNumber(form.cost_factor), 2),
+                  };
+                }
+                return r;
+              });
+              const updatedForm = applyItemsToForm(form, updatedItems, balanceSettlements);
+              setItems(updatedItems);
+              setForm(updatedForm);
+              setBelowMaxCostModal({ open: false, rows: [] });
+              handleSave(true, updatedItems, updatedForm);
+            }}
+          >
+            Update to Max Purchase Cost
+          </button>
+        }
+        onConfirm={() => {
+          setBelowMaxCostModal({ open: false, rows: [] });
+          handleSave(true);
+        }}
+        onCancel={() => setBelowMaxCostModal({ open: false, rows: [] })}
+      >
+        <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
+          <p style={{ margin: 0, fontSize: "0.9rem", color: "#334155", lineHeight: 1.5 }}>
+            The following item(s) have an <strong>Actual Cost</strong> lower than the <strong>Max Purchase Cost</strong> from purchase history. Proceeding will update the LCE cost using this lower value:
+          </p>
+          <ul
+            style={{
+              margin: 0,
+              paddingLeft: "1.25rem",
+              fontSize: "0.85rem",
+              color: "#9a3412",
+              lineHeight: 1.6,
+              maxHeight: "36vh",
+              overflowY: "auto",
+            }}
+          >
+            {(belowMaxCostModal.rows || []).map((r, idx) => (
+              <li key={`${r.item_code}-${idx}`}>
+                <strong>{r.item_code}</strong> {r.item_name ? `(${r.item_name})` : ""}: Actual Cost{" "}
+                <strong>{r.actual_cost}</strong> &lt; Max Purchase Cost <strong>{r.max_cost}</strong>
+              </li>
+            ))}
+          </ul>
         </div>
       </ConfirmPopupModal>
     </section>

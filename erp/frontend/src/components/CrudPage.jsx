@@ -1414,6 +1414,8 @@ function CrudPage({
                 fontSize: "0.82rem",
                 color: "#be123c",
                 lineHeight: "1.5",
+                maxHeight: "42vh",
+                overflowY: "auto",
               }}
             >
               {deleteModalState.details.map((item, idx) => (

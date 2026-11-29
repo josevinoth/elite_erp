@@ -21,6 +21,7 @@ function ConfirmPopupModal({
   zIndex = 3000,
   onConfirm,
   onCancel,
+  extraActions = null,
   children = null,
 }) {
   if (!open) return null;
@@ -116,7 +117,7 @@ function ConfirmPopupModal({
             <BsXCircleFill />
           </button>
         </CardHeader>
-        <CardBody style={{ padding: "1.25rem 1.5rem", background: "#ffffff" }}>
+        <CardBody style={{ padding: "1.25rem 1.5rem", background: "#ffffff", overflowY: "auto", flex: "1 1 auto" }}>
           {message ? (
             <AlertMessage
               type={type === "error" ? "danger" : (type === "success" ? "success" : (type === "info" ? "info" : "warning"))}
@@ -131,6 +132,7 @@ function ConfirmPopupModal({
               justifyContent: "flex-end",
               gap: "0.65rem",
               marginTop: "1.25rem",
+              flexWrap: "wrap",
             }}
           >
             {cancelLabel ? (
@@ -143,6 +145,7 @@ function ConfirmPopupModal({
                 {cancelLabel}
               </button>
             ) : null}
+            {extraActions}
             {confirmLabel ? (
               <button
                 type="button"
