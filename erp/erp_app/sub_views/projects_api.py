@@ -205,14 +205,6 @@ def _check_duplicate_project(project_id, project_name, exclude_id=None):
         if qs_id.exists():
             return f"Project ID '{normalized_id}' already exists. Duplicate project ID is not allowed."
 
-    normalized_name = normalize_text(project_name)
-    if normalized_name:
-        qs_name = Project.objects.filter(project_name__iexact=normalized_name)
-        if exclude_id is not None:
-            qs_name = qs_name.exclude(id=exclude_id)
-        if qs_name.exists():
-            return f"Project Name '{normalized_name}' already exists. Duplicate project name is not allowed."
-
     return None
 
 
@@ -609,16 +601,19 @@ def create_project_api_view(request):
         create_kwargs['project_owner'] = project_owner
 
     customer_val = payload.get('customer') or payload.get('customer_id')
-    if customer_val not in (None, ''):
-        try:
-            if str(customer_val).isdigit():
-                customer_obj = Customer.objects.filter(pk=int(customer_val)).first()
-            else:
-                customer_obj = Customer.objects.filter(name__iexact=str(customer_val).strip()).first()
-            if customer_obj:
-                create_kwargs['customer'] = customer_obj
-        except Exception:
-            pass
+    if customer_val in (None, ''):
+        return Response({'message': 'Customer is required.'}, status=status.HTTP_400_BAD_REQUEST)
+    customer_obj = None
+    try:
+        if str(customer_val).isdigit():
+            customer_obj = Customer.objects.filter(pk=int(customer_val)).first()
+        else:
+            customer_obj = Customer.objects.filter(name__iexact=str(customer_val).strip()).first()
+    except Exception:
+        customer_obj = None
+    if not customer_obj:
+        return Response({'message': 'Valid customer is required.'}, status=status.HTTP_400_BAD_REQUEST)
+    create_kwargs['customer'] = customer_obj
 
     project = Project.objects.create(
         **create_kwargs,
@@ -811,15 +806,20 @@ def project_detail_api_view(request, project_id):
     if 'customer' in payload or 'customer_id' in payload:
         c_val = payload.get('customer') if 'customer' in payload else payload.get('customer_id')
         if c_val in (None, ''):
-            project.customer = None
-        else:
-            try:
-                if str(c_val).isdigit():
-                    project.customer = Customer.objects.filter(pk=int(c_val)).first()
-                else:
-                    project.customer = Customer.objects.filter(name__iexact=str(c_val).strip()).first()
-            except Exception:
-                pass
+            return Response({'message': 'Customer is required.'}, status=status.HTTP_400_BAD_REQUEST)
+        customer_obj = None
+        try:
+            if str(c_val).isdigit():
+                customer_obj = Customer.objects.filter(pk=int(c_val)).first()
+            else:
+                customer_obj = Customer.objects.filter(name__iexact=str(c_val).strip()).first()
+        except Exception:
+            customer_obj = None
+        if not customer_obj:
+            return Response({'message': 'Valid customer is required.'}, status=status.HTTP_400_BAD_REQUEST)
+        project.customer = customer_obj
+    elif not project.customer_id:
+        return Response({'message': 'Customer is required.'}, status=status.HTTP_400_BAD_REQUEST)
     project.save()
     return Response({'success': True, 'project': _serialize(project)}, status=status.HTTP_200_OK)
 

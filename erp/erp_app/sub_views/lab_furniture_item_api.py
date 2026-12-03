@@ -47,7 +47,7 @@ def _serialize_category(obj):
     }
 
 
-def _serialize_item_code_name(obj):
+def _serialize_item_code_name(obj, lce_options=None):
     updated_by_user = getattr(obj, "updated_by", None)
     updated_by_name = ""
     if updated_by_user:
@@ -61,6 +61,14 @@ def _serialize_item_code_name(obj):
     name = (obj.item_name or "").strip()
     combined_parts = [p for p in [code, cat_name, name] if p]
     combined_item = " _ ".join(combined_parts) if combined_parts else "—"
+    opts = lce_options if lce_options is not None else []
+    selected_lce_id = getattr(obj, "selected_lce_estimate_id", None)
+    active_cost = getattr(obj, "active_lce_cost", None)
+    if active_cost is None and opts:
+        active_cost = opts[0].get("lce_cost")
+        if selected_lce_id is None:
+            selected_lce_id = opts[0].get("lce_id")
+    active_cost_str = f"{Decimal(str(active_cost)):.3f}" if active_cost not in (None, "") else ""
     return {
         "id": obj.pk,
         "item_code": obj.item_code,
@@ -71,6 +79,9 @@ def _serialize_item_code_name(obj):
         "business_criticality": getattr(obj, "business_criticality", "") or "",
         "label": f"{obj.item_code} - {obj.item_name}",
         "combined_item": combined_item,
+        "lce_options": opts,
+        "selected_lce_estimate_id": selected_lce_id,
+        "active_lce_cost": active_cost_str,
         "updated_at": getattr(obj, "updated_at", None).isoformat() if getattr(obj, "updated_at", None) else "",
         "updated_on": getattr(obj, "updated_at", None).strftime("%Y-%m-%d %H:%M:%S") if getattr(obj, "updated_at", None) else "",
         "updated_by": updated_by_name,
@@ -146,7 +157,14 @@ def _format_qty_number(val):
         return 0
 
 
-def _serialize(obj, calculated_total_reqd=None, calculated_ordered_qty=None, calculated_physical_qty=None):
+def _serialize(
+    obj,
+    calculated_total_reqd=None,
+    calculated_ordered_qty=None,
+    calculated_physical_qty=None,
+    calculated_consumed_qty=None,
+    lce_options=None,
+):
     item_category_id = getattr(obj, "item_category_id", None)
     uom_id = getattr(obj, "uom_id", None)
     item_type_id = getattr(obj, "item_type_id", None)
@@ -170,12 +188,25 @@ def _serialize(obj, calculated_total_reqd=None, calculated_ordered_qty=None, cal
     to_order = total_reqd_dec - physical_plus_ordered
     to_order_including_free_stock = total_reqd_dec + recommended_free_stock - physical_plus_ordered
 
+    opts = lce_options if lce_options is not None else []
+    code_ref = getattr(obj, "item_code_ref", None)
+    selected_lce_id = getattr(code_ref, "selected_lce_estimate_id", None) if code_ref else None
+    active_cost = getattr(code_ref, "active_lce_cost", None) if code_ref else None
+    if active_cost is None and opts:
+        active_cost = opts[0].get("lce_cost")
+        if selected_lce_id is None:
+            selected_lce_id = opts[0].get("lce_id")
+    active_cost_str = f"{Decimal(str(active_cost)):.3f}" if active_cost not in (None, "") else ""
+
     return {
         "id": obj.pk,
         "item_code_ref_id": getattr(obj, "item_code_ref_id", None),
         "item_name_ref_id": getattr(obj, "item_name_ref_id", None),
         "item_code": obj.item_code,
         "item_name": obj.item_name,
+        "lce_options": opts,
+        "selected_lce_estimate_id": selected_lce_id,
+        "active_lce_cost": active_cost_str,
         "procurement_classification": getattr(obj, "procurement_classification", "") or "",
         "business_criticality": getattr(obj, "business_criticality", "") or "",
         "item_category": obj.item_category.name if item_category_id else "",
@@ -195,11 +226,11 @@ def _serialize(obj, calculated_total_reqd=None, calculated_ordered_qty=None, cal
         "physical_plus_ordered_qty": _format_qty_number(physical_plus_ordered),
         "physical_qty": _format_qty_number(physical_qty),
         "ordered_qty": _format_qty_number(ordered_qty),
-        "consumed_qty": _format_qty_number(calculated_consumed_qty),
+        "consumed_qty": _format_qty_number(calculated_consumed_qty or 0),
         "total_reqd": _format_qty_number(total_reqd_dec),
         "updated_by": obj.updated_by.username if updated_by_id else "",
         "updated_on": obj.updated_at.isoformat() if getattr(obj, "updated_at", None) else "",
-        "available_qty": str(getattr(obj, "available_qty", 0) or 0),
+        "available_qty": str(physical_qty),
     }
 
 
@@ -275,8 +306,169 @@ def list_item_code_names_api_view(request):
     if not_allowed:
         return not_allowed
 
+    from ..sub_models.lce_estimate import LCEEstimateItem
+
+    lce_map = {}
+    for li in (
+        LCEEstimateItem.objects.select_related("lce_estimate", "item_code__item_code_ref")
+        .order_by("-lce_cost", "-id")
+    ):
+        ref_id = getattr(getattr(li, "item_code", None), "item_code_ref_id", None)
+        if not ref_id:
+            continue
+        cost_dec = Decimal(str(li.lce_cost or 0)).quantize(Decimal("0.001"))
+        lce_map.setdefault(ref_id, []).append({
+            "lce_id": li.lce_estimate_id,
+            "lce_number": f"LCE_{li.lce_estimate_id:03d}",
+            "lce_cost": f"{cost_dec:.3f}",
+            "label": f"LCE_{li.lce_estimate_id:03d} — {cost_dec:.3f} OMR",
+        })
+
     rows = ItemCodeName.objects.select_related("item_category", "updated_by").order_by("item_code")
-    return JsonResponse({"item_code_names": [_serialize_item_code_name(row) for row in rows]})
+    return JsonResponse({
+        "item_code_names": [
+            _serialize_item_code_name(row, lce_options=lce_map.get(row.pk, []))
+            for row in rows
+        ]
+    })
+
+
+@require_POST
+@csrf_protect
+def change_item_code_name_lce_api_view(request, pk):
+    not_allowed = _ensure_authenticated(request)
+    if not_allowed:
+        return not_allowed
+
+    obj = ItemCodeName.objects.filter(pk=pk).first()
+    if not obj:
+        return JsonResponse({"message": "Item code not found."}, status=404)
+
+    payload = _read_json(request)
+    lce_id = payload.get("lce_estimate_id")
+    raw_cost = payload.get("lce_cost")
+    apply_to_wip = payload.get("apply_to_wip")  # None, True, False
+
+    if raw_cost in (None, ""):
+        return JsonResponse({"message": "LCE cost is required."}, status=400)
+    try:
+        new_cost = Decimal(str(raw_cost)).quantize(Decimal("0.001"))
+    except Exception:
+        return JsonResponse({"message": "Invalid LCE cost."}, status=400)
+
+    from ..sub_models.lce_estimate import LCEEstimateItem
+    from ..sub_models.project_costing_items_mod import ProjectCostingItemInfo
+    from ..sub_models.project_quotation_items_mod import ProjectQuotationItemInfo
+
+    old_cost_val = obj.active_lce_cost
+    old_cost_str = f"{Decimal(str(old_cost_val)):.3f}" if old_cost_val is not None else "0.000"
+
+    # Trace WIP Project Costing items and WIP Project Quotation items
+    wip_costing_items = list(
+        ProjectCostingItemInfo.objects.select_related(
+            "costing_id", "costing_id__project", "costing_id__project__customer", "costing_id__status"
+        )
+        .filter(item_code__item_code_ref__item_code__iexact=obj.item_code)
+        .exclude(costing_id__status__status_name__iexact="Completed")
+    )
+    wip_quotation_items = list(
+        ProjectQuotationItemInfo.objects.select_related(
+            "quotation_number", "quotation_number__project", "quotation_number__project__customer", "quotation_number__status"
+        )
+        .filter(item_code__item_code_ref__item_code__iexact=obj.item_code)
+        .exclude(quotation_number__status__status_name__iexact="Completed")
+    )
+
+    wip_references = []
+    for ci in wip_costing_items:
+        c_sum = ci.costing_id
+        proj = getattr(c_sum, "project", None)
+        cust = getattr(proj, "customer", None) if proj else None
+        wip_references.append({
+            "type": "Project Costing",
+            "ref": getattr(c_sum, "costing_id", f"Costing #{c_sum.pk}"),
+            "project": f"{getattr(proj, 'project_id', '')} - {getattr(proj, 'project_name', '')}".strip(" -"),
+            "customer": getattr(cust, "name", "") if cust else "",
+            "old_cost": f"{Decimal(str(ci.actual_cost or 0)):.3f}",
+        })
+    for qi in wip_quotation_items:
+        q_sum = qi.quotation_number
+        proj = getattr(q_sum, "project", None)
+        cust = getattr(proj, "customer", None) if proj else None
+        wip_references.append({
+            "type": "Project Quotation",
+            "ref": getattr(q_sum, "quotation_number", f"Quotation #{q_sum.pk}"),
+            "project": f"{getattr(proj, 'project_id', '')} - {getattr(proj, 'project_name', '')}".strip(" -"),
+            "customer": getattr(cust, "name", "") if cust else "",
+            "old_cost": f"{Decimal(str(qi.actual_cost or 0)):.3f}",
+        })
+
+    if apply_to_wip is None and wip_references:
+        return JsonResponse({
+            "requires_confirmation": True,
+            "item_code": obj.item_code,
+            "item_name": obj.item_name,
+            "old_lce_cost": old_cost_str,
+            "new_lce_cost": f"{new_cost:.3f}",
+            "wip_references": wip_references,
+        })
+
+    obj.selected_lce_estimate_id = int(lce_id) if lce_id not in (None, "") else None
+    obj.active_lce_cost = new_cost
+    obj.updated_by = request.user
+    obj.save(update_fields=["selected_lce_estimate_id", "active_lce_cost", "updated_by", "updated_at"])
+
+    updated_wip_count = 0
+    if apply_to_wip is True:
+        affected_costing_ids = set()
+        for ci in wip_costing_items:
+            qty = Decimal(str(ci.requested_qty or 0))
+            ci.actual_cost = new_cost
+            ci.cost_per_qty = new_cost
+            ci.total_cost = (qty * new_cost).quantize(Decimal("0.001"))
+            ci.save()
+            affected_costing_ids.add(ci.costing_id_id)
+            updated_wip_count += 1
+
+        if affected_costing_ids:
+            from ..sub_models.project_costing_summary_mod import ProjectCostingSummaryInfo
+            for c_sum in ProjectCostingSummaryInfo.objects.filter(pk__in=affected_costing_ids):
+                mat_total = sum(
+                    (Decimal(str(r.total_cost or 0)) for r in c_sum.costing_items.all()),
+                    Decimal("0.000"),
+                )
+                c_sum.total_material_cost = mat_total.quantize(Decimal("0.001"))
+                c_sum.save()
+
+        affected_quotation_ids = set()
+        for qi in wip_quotation_items:
+            qty = Decimal(str(qi.requested_qty or 0))
+            qi.actual_cost = new_cost
+            qi.cost_per_qty = new_cost
+            qi.total_cost = (qty * new_cost).quantize(Decimal("0.001"))
+            qi.save()
+            affected_quotation_ids.add(qi.quotation_number_id)
+            updated_wip_count += 1
+
+        if affected_quotation_ids:
+            from ..sub_models.project_quotation_summary_mod import ProjectQuotationSummaryInfo
+            for q_sum in ProjectQuotationSummaryInfo.objects.filter(pk__in=affected_quotation_ids):
+                q_sum.save()
+
+    lce_opts = [
+        {
+            "lce_id": li.lce_estimate_id,
+            "lce_number": f"LCE_{li.lce_estimate_id:03d}",
+            "lce_cost": f"{Decimal(str(li.lce_cost or 0)).quantize(Decimal('0.001')):.3f}",
+            "label": f"LCE_{li.lce_estimate_id:03d} — {Decimal(str(li.lce_cost or 0)).quantize(Decimal('0.001')):.3f} OMR",
+        }
+        for li in LCEEstimateItem.objects.filter(item_code__item_code_ref=obj).order_by("-lce_cost", "-id")
+    ]
+    return JsonResponse({
+        "success": True,
+        "updated_wip_count": updated_wip_count,
+        "item": _serialize_item_code_name(obj, lce_options=lce_opts),
+    })
 
 
 @require_POST
@@ -942,6 +1134,20 @@ def list_lab_furniture_items_api_view(request):
     for row in legacy_consumed_items:
         consumed_totals[row["item_code_id"]] += row["consumed_total"] or Decimal("0")
 
+    from ..sub_models.lce_estimate import LCEEstimateItem
+
+    lce_map = {}
+    for li in LCEEstimateItem.objects.select_related("lce_estimate").order_by("-lce_cost", "-id"):
+        if not li.item_code_id:
+            continue
+        cost_dec = Decimal(str(li.lce_cost or 0)).quantize(Decimal("0.001"))
+        lce_map.setdefault(li.item_code_id, []).append({
+            "lce_id": li.lce_estimate_id,
+            "lce_number": f"LCE_{li.lce_estimate_id:03d}",
+            "lce_cost": f"{cost_dec:.3f}",
+            "label": f"LCE_{li.lce_estimate_id:03d} — {cost_dec:.3f} OMR",
+        })
+
     rows = (
         LabFurnitureItem.objects.select_related("item_code_ref", "item_name_ref", "item_category", "uom", "item_type", "updated_by")
         .annotate(
@@ -956,7 +1162,7 @@ def list_lab_furniture_items_api_view(request):
                 Value(Decimal("0"), output_field=DecimalField(max_digits=14, decimal_places=2)),
             )
         )
-        .order_by("item_category__name", "item_name_ref__item_name")
+        .order_by("item_code_ref__item_code", "item_category__name", "item_name_ref__item_name")
     )
     return JsonResponse({
         "lab_furniture_items": [
@@ -967,7 +1173,12 @@ def list_lab_furniture_items_api_view(request):
                     po_totals_by_id.get(row.pk)
                     or po_totals_by_code.get((row.item_code or "").strip().upper(), Decimal("0"))
                 ),
-                calculated_physical_qty=row.available_qty,
+                calculated_physical_qty=max(
+                    Decimal("0"),
+                    _to_decimal(getattr(row, "purchased_qty_total", 0), "0") - consumed_totals.get(row.pk, Decimal("0")),
+                ),
+                calculated_consumed_qty=consumed_totals.get(row.pk, Decimal("0")),
+                lce_options=lce_map.get(row.pk, []),
             )
             for row in rows
         ]

@@ -359,7 +359,7 @@ def sync_purchase_item_consumed_quantities(purchase_item_ids, *, refresh_master=
         if purchase_item.item_code_id:
             changed_master_ids.add(purchase_item.item_code_id)
     if refresh_master and changed_master_ids:
-        _update_master_stock_quantities(changed_master_ids)
+        sync_all_master_item_physical_qty()
     return consumed_by_id
 
 

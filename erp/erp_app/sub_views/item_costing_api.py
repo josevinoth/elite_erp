@@ -188,6 +188,7 @@ def _serialize(row):
         "id": row.pk,
         "project_ref": _project_ref_label(row.ic_project_ref) if project_ref_id else "",
         "project_ref_id": project_ref_id,
+        "customer_name": row.ic_project_ref.customer.name if project_ref_id and getattr(row.ic_project_ref, "customer", None) else "",
         "item_category": row.ic_item_category.name if item_category_id else "",
         "item_category_id": item_category_id,
         "item_code": row.ic_item_code,

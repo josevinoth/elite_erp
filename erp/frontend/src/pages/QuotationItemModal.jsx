@@ -8,7 +8,7 @@ const toNumber = (value) => {
   return Number.isFinite(numeric) ? numeric : 0;
 };
 
-const toMoney = (value, decimals = 2) => (
+const toMoney = (value, decimals = 3) => (
   (Math.round((toNumber(value) + Number.EPSILON) * (10 ** decimals)) / (10 ** decimals)).toFixed(decimals)
 );
 
@@ -457,7 +457,7 @@ function QuotationItemModal({
                     <div className="modal-field-row__control">
                       <input
                         type="number"
-                        step="any"
+                        step="0.001"
                         min="0"
                         className="form-control auth-input"
                         value={form.lce_cost}

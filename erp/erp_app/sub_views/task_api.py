@@ -316,6 +316,7 @@ def _serialize(obj, comment_count=0):
         "id": obj.id,
         "project": str(obj.project_id) if obj.project_id else "",
         "project_id_name": obj.project_id_name,
+        "customer_name": obj.project.customer.name if obj.project_id and getattr(obj.project, "customer", None) else "",
         "activity": obj.activity.name if obj.activity_id else "",
         "activity_id": str(obj.activity_id or ""),
         "revision": obj.revision,

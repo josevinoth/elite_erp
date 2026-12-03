@@ -1691,9 +1691,13 @@ const CutSheetOptimiser = () => {
                   <div className="cso-card">
                     <div className="cso-card__header">
                       <h2 className="cso-card__title">Stock Sheet</h2>
-                      <button type="submit" className="cso-tool-btn" style={{ background: '#0f766e', borderColor: '#0f766e', color: '#fff' }} disabled={saving || loadingUnits}>
-                        {saving ? 'Saving...' : (isEdit ? 'Update Record' : 'Save Record')}
-                      </button>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+                        {success && <span className="users-status users-status--success" style={{ margin: 0, padding: '0.2rem 0.6rem', fontSize: '0.8rem' }}>{success}</span>}
+                        {error && <span className="users-status users-status--error" style={{ margin: 0, padding: '0.2rem 0.6rem', fontSize: '0.8rem' }}>{error}</span>}
+                        <button type="submit" className="cso-tool-btn" style={{ background: '#0f766e', borderColor: '#0f766e', color: '#fff' }} disabled={saving || loadingUnits}>
+                          {saving ? 'Saving...' : (isEdit ? 'Update Record' : 'Save Record')}
+                        </button>
+                      </div>
                     </div>
                     <div className="cso-card__body" style={{ padding: 0 }}>
                       {loadingUnits ? <p className="users-status" style={{ padding: '0.75rem' }}>Loading units...</p> : null}
