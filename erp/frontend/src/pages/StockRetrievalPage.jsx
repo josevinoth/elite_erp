@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { BsCheckLg, BsXLg } from "react-icons/bs";
 import ActionConfirmationPage from "../components/ActionConfirmationPage";
 import ConfirmPopupModal from "../components/ConfirmPopupModal";
+import PageLoader from "../components/PageLoader";
 import { listStockRetrievalItems, updateStockRetrievalItem } from "../services/crudApi";
 import AlertMessage from "../components/AlertMessage";
 import TableSearchAndDownload from "../components/TableSearchAndDownload";
@@ -347,7 +348,7 @@ function StockRetrievalPage() {
            </div>
          </ConfirmPopupModal>
        ) : null}
-       {!confirmation.open && loading ? <p className="users-status">Loading stock retrieval items...</p> : null}
+       {!confirmation.open && loading ? <PageLoader label="Loading..." /> : null}
         {!confirmation.open && !loading ? (
           <>
             <TableSearchAndDownload

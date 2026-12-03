@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
+import PageLoader from "../components/PageLoader";
 import { getStockPurchaseItemTrace } from "../services/crudApi";
 
 function StockPurchaseItemTracePage() {
@@ -41,7 +42,7 @@ function StockPurchaseItemTracePage() {
         <h1 className="module-page__title module-page__title--traceability">Traceability</h1>
       </div>
 
-      {loading ? <p className="users-status">Loading trace details...</p> : null}
+      {loading ? <PageLoader label="Loading..." /> : null}
       {error ? <p className="users-status users-status--error">{error}</p> : null}
 
       {!loading && !error ? (

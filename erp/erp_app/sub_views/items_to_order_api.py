@@ -198,6 +198,10 @@ def items_to_order_api_view(request):
         prj_title = getattr(prj, "project_name", "") or ""
         if prj_code or prj_title:
             entry["projects"][prj_code] = prj_title
+        cust_obj = getattr(prj, "customer", None) if prj else None
+        cust_name = str(getattr(cust_obj, "name", "") or "").strip() if cust_obj else ""
+        if cust_name:
+            entry.setdefault("customers", set()).add(cust_name)
 
         req_by = (
             getattr(c.requested_by, "get_full_name", lambda: "")()
@@ -280,6 +284,7 @@ def items_to_order_api_view(request):
             combined_project_str = ", ".join(combined_prj_parts) if combined_prj_parts else "—"
             project_id_str = ", ".join(sorted(p_ids)) if p_ids else "—"
             project_name_str = ", ".join(sorted(p_names)) if p_names else "—"
+            customer_name_str = ", ".join(sorted(info.get("customers", set()))) if info.get("customers") else "—"
 
             req_by_list = sorted(info.get("requested_bys", []))
             req_by_str = ", ".join(req_by_list) if req_by_list else "—"
@@ -307,6 +312,7 @@ def items_to_order_api_view(request):
                 "reference_number": ref_str,
                 "project_id": project_id_str,
                 "project_name": project_name_str,
+                "customer_name": customer_name_str,
                 "combined_project": combined_project_str,
                 "requested_by": req_by_str,
                 "requested_date": req_date_str,

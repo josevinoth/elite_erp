@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import CrudPage from "../components/CrudPage";
 import ConfirmPopupModal from "../components/ConfirmPopupModal";
 import {
+  changeItemCodeNameLce,
   checkItemCodeNameDownstream,
   createItemCodeName,
   deleteItemCodeName,
@@ -224,6 +225,130 @@ function ItemCodeNamesPage() {
   const [categoryOptions, setCategoryOptions] = useState([]);
   const [refreshKey, setRefreshKey] = useState(0);
 
+  // LCE Change WIP Impact Modal state
+  const [lceChangeModal, setLceChangeModal] = useState({
+    open: false,
+    item: null,
+    lceId: "",
+    lceCost: "",
+    oldLceCost: "",
+    wipReferences: [],
+    saving: false,
+  });
+
+  const handleLceDropdownChange = useCallback(async (row, selectedLceId) => {
+    const opts = Array.isArray(row?.lce_options) ? row.lce_options : [];
+    const chosen = opts.find((o) => String(o.lce_id) === String(selectedLceId));
+    if (!chosen) return;
+
+    try {
+      const resp = await changeItemCodeNameLce(row.id, {
+        lce_estimate_id: chosen.lce_id,
+        lce_cost: chosen.lce_cost,
+        apply_to_wip: null,
+      });
+      if (resp?.requires_confirmation) {
+        setLceChangeModal({
+          open: true,
+          item: row,
+          lceId: chosen.lce_id,
+          lceCost: resp.new_lce_cost || chosen.lce_cost,
+          oldLceCost: resp.old_lce_cost || row.active_lce_cost || "0.000",
+          wipReferences: Array.isArray(resp.wip_references) ? resp.wip_references : [],
+          saving: false,
+        });
+        return;
+      }
+      setRefreshKey((k) => k + 1);
+    } catch (err) {
+      setConfirmModal({
+        open: true,
+        title: "Failed to Update LCE",
+        message: err?.message || "Unable to update LCE cost for this item.",
+        type: "danger",
+        confirmLabel: "OK",
+        cancelLabel: null,
+        onConfirm: () => setConfirmModal((prev) => ({ ...prev, open: false })),
+        onCancel: () => setConfirmModal((prev) => ({ ...prev, open: false })),
+      });
+    }
+  }, []);
+
+  const handleConfirmLceChange = useCallback(async (applyToWip) => {
+    if (!lceChangeModal.item) return;
+    setLceChangeModal((prev) => ({ ...prev, saving: true }));
+    try {
+      await changeItemCodeNameLce(lceChangeModal.item.id, {
+        lce_estimate_id: lceChangeModal.lceId,
+        lce_cost: lceChangeModal.lceCost,
+        apply_to_wip: applyToWip,
+      });
+      setLceChangeModal({
+        open: false,
+        item: null,
+        lceId: "",
+        lceCost: "",
+        oldLceCost: "",
+        wipReferences: [],
+        saving: false,
+      });
+      setRefreshKey((k) => k + 1);
+    } catch (err) {
+      setLceChangeModal((prev) => ({ ...prev, saving: false }));
+      setConfirmModal({
+        open: true,
+        title: "Failed to Update LCE",
+        message: err?.message || "Unable to apply LCE change.",
+        type: "danger",
+        confirmLabel: "OK",
+        cancelLabel: null,
+        onConfirm: () => setConfirmModal((prev) => ({ ...prev, open: false })),
+        onCancel: () => setConfirmModal((prev) => ({ ...prev, open: false })),
+      });
+    }
+  }, [lceChangeModal]);
+
+  const columns = useMemo(
+    () => [
+      COLUMNS[0],
+      {
+        key: "active_lce_cost",
+        label: "LCE Cost (OMR)",
+        width: "230px",
+        minWidth: "210px",
+        render: (row) => {
+          const opts = Array.isArray(row?.lce_options) ? row.lce_options : [];
+          if (!opts.length) return "—";
+          const currentVal =
+            row.selected_lce_estimate_id != null
+              ? String(row.selected_lce_estimate_id)
+              : String(opts[0].lce_id);
+          return (
+            <select
+              className="auth-input"
+              style={{ padding: "0.25rem 0.45rem", fontSize: "0.82rem", minWidth: "185px" }}
+              value={currentVal}
+              onClick={(e) => e.stopPropagation()}
+              onChange={(e) => {
+                e.stopPropagation();
+                handleLceDropdownChange(row, e.target.value);
+              }}
+            >
+              {opts.map((opt) => (
+                <option key={`lce-${row.id}-${opt.lce_id}`} value={String(opt.lce_id)}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          );
+        },
+      },
+      COLUMNS[1],
+      COLUMNS[2],
+    ],
+    [handleLceDropdownChange]
+  );
+
   // Modern Confirmation Modal state
   const [confirmModal, setConfirmModal] = useState({
     open: false,
@@ -312,7 +437,14 @@ function ItemCodeNamesPage() {
   const fetchFn = useCallback(async () => {
     const data = await listItemCodeNames();
     const rows = Array.isArray(data.item_code_names) ? data.item_code_names : [];
-    return rows.map(withCombinedItem);
+    return rows
+      .map(withCombinedItem)
+      .sort((a, b) =>
+        String(a.item_code || "").localeCompare(String(b.item_code || ""), undefined, {
+          numeric: true,
+          sensitivity: "base",
+        })
+      );
   }, []);
 
   const createFn = useCallback(
@@ -612,6 +744,51 @@ function ItemCodeNamesPage() {
         onConfirm={confirmModal.onConfirm}
         onCancel={confirmModal.onCancel}
       />
+
+      {/* LCE Change WIP Impact Modal */}
+      <ConfirmPopupModal
+        open={lceChangeModal.open}
+        title="LCE Cost Change — Update WIP Projects?"
+        type="warning"
+        maxWidth="660px"
+        confirmLabel={lceChangeModal.saving ? "Updating..." : "Update All Applicable Projects"}
+        secondaryLabel="Retain Old Value in Projects"
+        cancelLabel="Cancel"
+        confirmDisabled={lceChangeModal.saving}
+        onConfirm={() => handleConfirmLceChange(true)}
+        onSecondary={() => handleConfirmLceChange(false)}
+        onCancel={() =>
+          setLceChangeModal({
+            open: false,
+            item: null,
+            lceId: "",
+            lceCost: "",
+            oldLceCost: "",
+            wipReferences: [],
+            saving: false,
+          })
+        }
+      >
+        <div style={{ fontSize: "0.88rem", color: "#334155" }}>
+          <p style={{ margin: "0 0 0.6rem" }}>
+            Item <strong>{lceChangeModal.item?.item_code}</strong> ({lceChangeModal.item?.item_name}) LCE cost is changing from{" "}
+            <strong>{lceChangeModal.oldLceCost} OMR</strong> to <strong>{lceChangeModal.lceCost} OMR</strong>.
+          </p>
+          <p style={{ margin: "0 0 0.5rem" }}>
+            This item is referenced in the following <strong>Work in Progress</strong> project(s):
+          </p>
+          <div style={{ maxHeight: "200px", overflowY: "auto", border: "1px solid #e2e8f0", borderRadius: "6px", padding: "0.5rem 0.75rem", background: "#f8fafc" }}>
+            <ul style={{ margin: 0, paddingLeft: "1.1rem" }}>
+              {lceChangeModal.wipReferences.map((ref, idx) => (
+                <li key={idx} style={{ marginBottom: "0.3rem" }}>
+                  <strong>{ref.type}</strong> ({ref.ref}) — {ref.project || "—"}
+                  {ref.customer ? ` (${ref.customer})` : ""} • Current: {ref.old_cost} OMR
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      </ConfirmPopupModal>
     </>
   );
 }

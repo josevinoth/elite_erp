@@ -18,15 +18,24 @@ from .sub_views.project_quotation_api import (
     quotation_summary_save_api_view,
     quotation_status_api_view,
     project_quotation_summary_api_view,
+    check_project_quotation_lce_updates_api_view,
+    apply_project_quotation_lce_updates_api_view,
     stock_planning_api_view,
 )
-from .sub_views.project_costing_api import project_costing_quotations_api_view, project_costing_status_api_view
+from .sub_views.project_costing_api import (
+    project_costing_quotations_api_view,
+    project_costing_status_api_view,
+    check_project_costing_lce_updates_api_view,
+    apply_project_costing_lce_updates_api_view,
+)
 from .sub_views.items_to_order_api import items_to_order_api_view
+from .sub_views.audit_history_api import audit_history_api_view
 from .sub_views.lce_estimate_api import (
     check_lce_item_usage_api_view,
     delete_lce_item_api_view,
 )
 from .sub_views.lab_furniture_item_api import (
+    change_item_code_name_lce_api_view,
     check_item_code_name_downstream_api_view,
     create_item_code_name_api_view,
     item_code_name_detail_api_view,
@@ -279,6 +288,8 @@ urlpatterns = [
     path("api/stocks/items-to-order/", items_to_order_api_view, name="api-stocks-items-to-order"),
     path("api/quotations/<int:pk>/", quotation_detail_api_view, name="api-quotations-detail"),
     path("api/project-quotation/<int:pk>/summary/", project_quotation_summary_api_view, name="api-project-quotation-summary"),
+    path("api/project-quotation/<int:pk>/check-lce-updates/", check_project_quotation_lce_updates_api_view, name="api-project-quotation-check-lce-updates"),
+    path("api/project-quotation/<int:pk>/apply-lce-updates/", apply_project_quotation_lce_updates_api_view, name="api-project-quotation-apply-lce-updates"),
     path("api/project-quotation/<int:pk>/status/", quotation_status_api_view, name="api-project-quotation-status"),
     path("api/project-quotation/<int:pk>/save/", quotation_summary_save_api_view, name="api-project-quotation-save"),
     path("api/project-quotation/<int:pk>/items/", project_quotation_items_api_view, name="api-project-quotation-items"),
@@ -295,6 +306,8 @@ urlpatterns = [
     path("api/project-costing/generate/", generate_project_costing_api_view, name="api-project-costing-generate"),
     path("api/project-costing/<int:pk>/", project_costing_detail_api_view, name="api-project-costing-detail"),
     path("api/project-costing/<int:pk>/downstream-check/", project_costing_downstream_check_api_view, name="api-project-costing-downstream-check"),
+    path("api/project-costing/<int:pk>/check-lce-updates/", check_project_costing_lce_updates_api_view, name="api-project-costing-check-lce-updates"),
+    path("api/project-costing/<int:pk>/apply-lce-updates/", apply_project_costing_lce_updates_api_view, name="api-project-costing-apply-lce-updates"),
     path("api/project-costing/<int:pk>/edit/", project_costing_edit_api_view, name="api-project-costing-edit"),
     path("api/project-costing/<int:pk>/status/", project_costing_status_api_view, name="api-project-costing-status"),
     path("api/project-costing/<int:pk>/items/", project_costing_items_api_view, name="api-project-costing-items"),
@@ -584,6 +597,8 @@ urlpatterns = [
         name="api-lab-furniture-item-categories-list",
     ),
     path("api/item-code-names/", list_item_code_names_api_view, name="api-item-code-names-list"),
+    path("api/item-code-names/<int:pk>/change-lce/", change_item_code_name_lce_api_view, name="api-item-code-names-change-lce"),
+    path("api/audit-history/", audit_history_api_view, name="api-audit-history"),
     path("api/item-code-names/create/", create_item_code_name_api_view, name="api-item-code-names-create"),
     path("api/item-code-names/<int:pk>/", item_code_name_detail_api_view, name="api-item-code-names-detail"),
     path("api/item-code-names/<int:pk>/downstream-check/", check_item_code_name_downstream_api_view, name="api-item-code-names-downstream-check"),

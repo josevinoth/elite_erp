@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import CrudPage from "../components/CrudPage";
+import ConfirmPopupModal from "../components/ConfirmPopupModal";
 import TotalReqdProjectsModal from "../components/TotalReqdProjectsModal";
 import OrderedQtyPosModal from "../components/OrderedQtyPosModal";
 import ConsumedQtyProjectsModal from "../components/ConsumedQtyProjectsModal";
 import {
+  changeItemCodeNameLce,
   createLabFurnitureItem,
   deleteLabFurnitureItem,
   listItemCodeNames,
@@ -33,6 +35,12 @@ const COLUMNS = [
     label: "Item (Code _ Category _ Name)",
     width: "320px",
     minWidth: "300px",
+  },
+  {
+    key: "active_lce_cost",
+    label: "LCE Cost (OMR)",
+    width: "225px",
+    minWidth: "205px",
   },
   { key: "uom", label: "UOM", width: "90px", minWidth: "80px" },
   { key: "physical_qty", label: "Physical Qty", align: "right", width: "80px", minWidth: "70px" },
@@ -125,10 +133,77 @@ function StockItemsPage() {
   const [selectedRequestedItem, setSelectedRequestedItem] = useState(null);
   const [selectedOrderedItem, setSelectedOrderedItem] = useState(null);
   const [selectedConsumedItem, setSelectedConsumedItem] = useState(null);
+  const [refreshKey, setRefreshKey] = useState(0);
+  const [lceChangeModal, setLceChangeModal] = useState({
+    open: false,
+    item: null,
+    lceId: "",
+    lceCost: "",
+    oldLceCost: "",
+    wipReferences: [],
+    saving: false,
+  });
   const [categoryOptions, setCategoryOptions] = useState([]);
   const [itemCodeOptions, setItemCodeOptions] = useState([]);
   const [uomOptions, setUomOptions] = useState([]);
   const [itemTypeOptions, setItemTypeOptions] = useState([]);
+
+  const handleLceDropdownChange = useCallback(async (row, selectedLceId) => {
+    const codeRefId = row?.item_code_ref_id;
+    if (!codeRefId) return;
+    const opts = Array.isArray(row?.lce_options) ? row.lce_options : [];
+    const chosen = opts.find((o) => String(o.lce_id) === String(selectedLceId));
+    if (!chosen) return;
+
+    try {
+      const resp = await changeItemCodeNameLce(codeRefId, {
+        lce_estimate_id: chosen.lce_id,
+        lce_cost: chosen.lce_cost,
+        apply_to_wip: null,
+      });
+      if (resp?.requires_confirmation) {
+        setLceChangeModal({
+          open: true,
+          item: row,
+          lceId: chosen.lce_id,
+          lceCost: resp.new_lce_cost || chosen.lce_cost,
+          oldLceCost: resp.old_lce_cost || row.active_lce_cost || "0.000",
+          wipReferences: Array.isArray(resp.wip_references) ? resp.wip_references : [],
+          saving: false,
+        });
+        return;
+      }
+      setRefreshKey((k) => k + 1);
+    } catch (err) {
+      window.alert(err?.message || "Unable to update LCE cost for this item.");
+    }
+  }, []);
+
+  const handleConfirmLceChange = useCallback(async (applyToWip) => {
+    const codeRefId = lceChangeModal.item?.item_code_ref_id;
+    if (!codeRefId) return;
+    setLceChangeModal((prev) => ({ ...prev, saving: true }));
+    try {
+      await changeItemCodeNameLce(codeRefId, {
+        lce_estimate_id: lceChangeModal.lceId,
+        lce_cost: lceChangeModal.lceCost,
+        apply_to_wip: applyToWip,
+      });
+      setLceChangeModal({
+        open: false,
+        item: null,
+        lceId: "",
+        lceCost: "",
+        oldLceCost: "",
+        wipReferences: [],
+        saving: false,
+      });
+      setRefreshKey((k) => k + 1);
+    } catch (err) {
+      setLceChangeModal((prev) => ({ ...prev, saving: false }));
+      window.alert(err?.message || "Unable to apply LCE change.");
+    }
+  }, [lceChangeModal]);
 
   const loadCategories = useCallback(async () => {
     const data = await listLabFurnitureItemCategories();
@@ -199,7 +274,14 @@ function StockItemsPage() {
   const fetchFn = useCallback(async () => {
     const data = await listLabFurnitureItems();
     const rows = Array.isArray(data.lab_furniture_items) ? data.lab_furniture_items : [];
-    return rows.map(withQuantityDefaults);
+    return rows
+      .map(withQuantityDefaults)
+      .sort((a, b) =>
+        String(a.combined_item || "").localeCompare(String(b.combined_item || ""), undefined, {
+          numeric: true,
+          sensitivity: "base",
+        })
+      );
   }, []);
 
   const enrichPayload = useCallback(
@@ -388,6 +470,48 @@ function StockItemsPage() {
           },
         };
       }
+      if (col.key === "physical_qty") {
+        return {
+          ...col,
+          align: "right",
+          render: (row) => {
+            const val = Number(row.physical_qty || 0);
+            const consumedVal = Number(row.consumed_qty || 0);
+            const hasPhysical = val > 0;
+            const isPartiallyConsumed = consumedVal > 0;
+            const bg = isPartiallyConsumed ? "#ffedd5" : "#ecfdf5";
+            const textColor = isPartiallyConsumed ? "#c2410c" : "#047857";
+            const borderColor = isPartiallyConsumed ? "#fdba74" : "#a7f3d0";
+            return (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setSelectedConsumedItem(row);
+                }}
+                style={{
+                  background: bg,
+                  color: textColor,
+                  border: `1px solid ${borderColor}`,
+                  borderRadius: "6px",
+                  padding: "2px 8px",
+                  fontWeight: 700,
+                  cursor: "pointer",
+                  fontSize: "0.82rem",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "4px",
+                  transition: "all 0.15s ease",
+                }}
+                title={`View allocated / consumed projects for ${row.item_code}`}
+              >
+                <span>{val}</span>
+                {(hasPhysical || isPartiallyConsumed) && <span style={{ fontSize: "0.75rem" }}>📋</span>}
+              </button>
+            );
+          },
+        };
+      }
       if (col.key === "ordered_qty") {
         return {
           ...col,
@@ -501,9 +625,40 @@ function StockItemsPage() {
           },
         };
       }
+      if (col.key === "active_lce_cost") {
+        return {
+          ...col,
+          render: (row) => {
+            const opts = Array.isArray(row?.lce_options) ? row.lce_options : [];
+            if (!opts.length) return "—";
+            const currentVal =
+              row.selected_lce_estimate_id != null
+                ? String(row.selected_lce_estimate_id)
+                : String(opts[0].lce_id);
+            return (
+              <select
+                className="auth-input"
+                style={{ padding: "0.25rem 0.45rem", fontSize: "0.82rem", minWidth: "185px" }}
+                value={currentVal}
+                onClick={(e) => e.stopPropagation()}
+                onChange={(e) => {
+                  e.stopPropagation();
+                  handleLceDropdownChange(row, e.target.value);
+                }}
+              >
+                {opts.map((opt) => (
+                  <option key={`lce-${row.id}-${opt.lce_id}`} value={String(opt.lce_id)}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            );
+          },
+        };
+      }
       return col;
     });
-  }, []);
+  }, [handleLceDropdownChange]);
 
   return (
     <>
@@ -520,6 +675,7 @@ function StockItemsPage() {
         tableWrapClassName="users-table-wrap--item-master"
         modalCardClassName="modal-card--item-master"
         stickyHeader
+        refreshKey={refreshKey}
       />
       {selectedRequestedItem && (
         <TotalReqdProjectsModal
@@ -539,6 +695,49 @@ function StockItemsPage() {
           onClose={() => setSelectedConsumedItem(null)}
         />
       )}
+      <ConfirmPopupModal
+        open={lceChangeModal.open}
+        title="LCE Cost Change — Update WIP Projects?"
+        type="warning"
+        maxWidth="660px"
+        confirmLabel={lceChangeModal.saving ? "Updating..." : "Update All Applicable Projects"}
+        secondaryLabel="Retain Old Value in Projects"
+        cancelLabel="Cancel"
+        confirmDisabled={lceChangeModal.saving}
+        onConfirm={() => handleConfirmLceChange(true)}
+        onSecondary={() => handleConfirmLceChange(false)}
+        onCancel={() =>
+          setLceChangeModal({
+            open: false,
+            item: null,
+            lceId: "",
+            lceCost: "",
+            oldLceCost: "",
+            wipReferences: [],
+            saving: false,
+          })
+        }
+      >
+        <div style={{ fontSize: "0.88rem", color: "#334155" }}>
+          <p style={{ margin: "0 0 0.6rem" }}>
+            Item <strong>{lceChangeModal.item?.item_code}</strong> ({lceChangeModal.item?.item_name}) LCE cost is changing from{" "}
+            <strong>{lceChangeModal.oldLceCost} OMR</strong> to <strong>{lceChangeModal.lceCost} OMR</strong>.
+          </p>
+          <p style={{ margin: "0 0 0.5rem" }}>
+            This item is referenced in the following <strong>Work in Progress</strong> project(s):
+          </p>
+          <div style={{ maxHeight: "200px", overflowY: "auto", border: "1px solid #e2e8f0", borderRadius: "6px", padding: "0.5rem 0.75rem", background: "#f8fafc" }}>
+            <ul style={{ margin: 0, paddingLeft: "1.1rem" }}>
+              {lceChangeModal.wipReferences.map((ref, idx) => (
+                <li key={idx} style={{ marginBottom: "0.3rem" }}>
+                  <strong>{ref.type}</strong> ({ref.ref}) — {ref.project || "—"}
+                  {ref.customer ? ` (${ref.customer})` : ""} • Current: {ref.old_cost} OMR
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      </ConfirmPopupModal>
     </>
   );
 }

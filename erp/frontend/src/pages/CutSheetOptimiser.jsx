@@ -1,11 +1,24 @@
 import React, { useState, useEffect } from 'react';
 import { listProjects } from '../services/crudApi';
 import { useNavigate, useParams } from 'react-router-dom';
-import { BsPencilSquare, BsTrashFill, BsSave, BsX, BsPlusLg } from 'react-icons/bs';
+import {
+  BsPencilSquare,
+  BsTrashFill,
+  BsCheckLg,
+  BsX,
+  BsPlusLg,
+  BsArrowRepeat,
+  BsLockFill,
+  BsZoomIn,
+  BsZoomOut,
+  BsChevronLeft,
+  BsChevronRight,
+} from 'react-icons/bs';
 import jsPDF from 'jspdf';
 import 'jspdf-autotable';
 import eliteLogo from '../assets/logos/elite_logo.png';
-import { buildPackedSheetsForScenario } from '../utils/cutPackingEngine';
+import { buildPackedSheetsForScenario, CUT_PALETTE } from '../utils/cutPackingEngine';
+import '../styles/CutSheetOptimiser.css';
 import {
   createCutOptimiserRecord,
   updateCutOptimiserRecord,
@@ -73,59 +86,233 @@ function mapPlacementForVisual(p, rawW, rawH, rotate) {
   };
 }
 
-function SheetSVG({ placements, rawW, rawH, sheetNum, unitLabel, kerfThickness = 0 }) {
+function SheetSVG({
+  placements,
+  rawW,
+  rawH,
+  sheetNum,
+  unitLabel,
+  kerfThickness = 0,
+  edgeTrim = 0,
+  zoom = 1,
+  showDimensions = true,
+  showWasteHatch = true,
+  highlightedCutKey = null,
+  onHoverPlacement = null,
+}) {
   const visual = getVisualSheetTransform(rawW, rawH);
-  const scale = Math.min(MAX_SVG_W / visual.width, MAX_SVG_H / visual.height);
+  const baseScale = Math.min(MAX_SVG_W / visual.width, MAX_SVG_H / visual.height);
+  const scale = baseScale * zoom;
   const dispW = visual.width * scale;
   const dispH = visual.height * scale;
+  const PAD_LEFT = 46;
+  const PAD_TOP = 30;
+  const PAD_RIGHT = 16;
+  const PAD_BOTTOM = 16;
+  const svgW = dispW + PAD_LEFT + PAD_RIGHT;
+  const svgH = dispH + PAD_TOP + PAD_BOTTOM;
+
   const safePlacements = Array.isArray(placements) ? placements : [];
   const usedArea = safePlacements.reduce((s, p) => s + (p.displayW ?? p.placedW) * (p.displayH ?? p.placedH), 0);
-  const eff = ((usedArea / (rawW * rawH)) * 100).toFixed(1);
-  const bladeGapStroke = Math.max(2, (parseFloat(kerfThickness) || 0) * scale * 7);
+  const totalArea = rawW * rawH;
+  const eff = totalArea > 0 ? ((usedArea / totalArea) * 100).toFixed(1) : '0.0';
+  const wastePct = Math.max(0, 100 - parseFloat(eff)).toFixed(1);
+  const bladeGapStroke = Math.max(1.5, (parseFloat(kerfThickness) || 0) * scale * 4);
+  const trimPx = Math.max(0, (parseFloat(edgeTrim) || 0) * scale);
+  const hatchId = `cso-waste-hatch-${sheetNum}`;
 
   return (
-      <div style={{ marginBottom: 28 }}>
-        <div style={{ fontWeight: 600, marginBottom: 6, fontSize: '1rem' }}>
-          Sheet {sheetNum} &nbsp;
-          <span style={{ fontWeight: 400, fontSize: '0.85rem', color: '#555' }}>
-          {formatDimsLongFirst(rawW, rawH)}{unitLabel ? ` ${unitLabel}` : ''} &nbsp;|&nbsp; {safePlacements.length} piece{safePlacements.length !== 1 ? 's' : ''} &nbsp;|&nbsp; Efficiency: <b style={{ color: parseFloat(eff) >= 70 ? '#27ae60' : '#e67e22' }}>{eff}%</b>
-        </span>
+    <div style={{ marginBottom: 16 }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
+        <div style={{ fontWeight: 700, fontSize: '0.96rem', color: '#0f172a' }}>
+          Sheet #{sheetNum}{' '}
+          <span style={{ fontWeight: 500, fontSize: '0.84rem', color: '#475569' }}>
+            ({formatDimsLongFirst(rawW, rawH)}{unitLabel ? ` ${unitLabel}` : ''})
+          </span>
         </div>
-        <svg
-            width={dispW} height={dispH}
-            style={{ border: '2px solid #555', background: '#e8e8e8', display: 'block', borderRadius: 4 }}
-        >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: '0.82rem' }}>
+          <span style={{ color: '#475569' }}>
+            <b>{safePlacements.length}</b> panel{safePlacements.length !== 1 ? 's' : ''}
+          </span>
+          <span style={{
+            padding: '2px 8px',
+            borderRadius: 999,
+            fontWeight: 700,
+            background: parseFloat(eff) >= 75 ? '#dcfce7' : parseFloat(eff) >= 50 ? '#fef3c7' : '#fee2e2',
+            color: parseFloat(eff) >= 75 ? '#166534' : parseFloat(eff) >= 50 ? '#92400e' : '#991b1b',
+          }}>
+            Used {eff}% • Waste {wastePct}%
+          </span>
+        </div>
+      </div>
+
+      <svg
+        width={svgW}
+        height={svgH}
+        viewBox={`0 0 ${svgW} ${svgH}`}
+        style={{
+          display: 'block',
+          userSelect: 'none',
+          maxWidth: zoom <= 1 ? '100%' : 'none',
+          height: zoom <= 1 ? 'auto' : undefined,
+        }}
+      >
+        <defs>
+          <pattern id={hatchId} width="8" height="8" patternTransform="rotate(45 0 0)" patternUnits="userSpaceOnUse">
+            <line x1="0" y1="0" x2="0" y2="8" stroke="#cbd5e1" strokeWidth="1.5" />
+          </pattern>
           {safePlacements.map((p, i) => {
             const mapped = mapPlacementForVisual(p, rawW, rawH, visual.rotate);
             const px = mapped.x * scale;
             const py = mapped.y * scale;
             const pw = mapped.w * scale;
             const ph = mapped.h * scale;
-            const fs = Math.max(7, Math.min(13, Math.min(pw, ph) / 4));
-            const showText = pw > 22 && ph > 14;
             return (
-                <g key={i}>
-                  <rect x={px} y={py} width={pw} height={ph} fill={p.color} stroke="#e8e8e8" strokeWidth={bladeGapStroke} opacity={0.98} rx={1} />
-                  <rect x={px} y={py} width={pw} height={ph} fill="none" stroke="#222" strokeWidth={0.8} opacity={0.88} rx={1} />
-                  {showText && (
-                      <text x={px + pw / 2} y={py + ph / 2 - (p.rotated ? fs / 2 + 1 : 0)}
-                            textAnchor="middle" dominantBaseline="middle"
-                            fontSize={fs} fill="#fff" fontWeight="bold"
-                            style={{ pointerEvents: 'none', userSelect: 'none' }}>
-                        {p.name}
-                      </text>
-                  )}
-                  {p.rotated && showText && (
-                      <text x={px + pw / 2} y={py + ph / 2 + fs + 1}
-                            textAnchor="middle" dominantBaseline="middle"
-                            fontSize={Math.max(6, fs - 2)} fill="#ffe"
-                            style={{ pointerEvents: 'none', userSelect: 'none' }}>↻ rotated</text>
-                  )}
-                </g>
+              <clipPath key={`clip-${i}`} id={`cso-clip-${sheetNum}-${i}`}>
+                <rect x={px + 1.5} y={py + 1.5} width={Math.max(0, pw - 3)} height={Math.max(0, ph - 3)} />
+              </clipPath>
             );
           })}
-        </svg>
-      </div>
+        </defs>
+
+        {/* Top Length Ruler */}
+        <line x1={PAD_LEFT} y1={14} x2={PAD_LEFT + dispW} y2={14} stroke="#64748b" strokeWidth={1.2} />
+        <line x1={PAD_LEFT} y1={9} x2={PAD_LEFT} y2={19} stroke="#64748b" strokeWidth={1.2} />
+        <line x1={PAD_LEFT + dispW} y1={9} x2={PAD_LEFT + dispW} y2={19} stroke="#64748b" strokeWidth={1.2} />
+        <rect x={PAD_LEFT + dispW / 2 - 42} y={4} width={84} height={18} rx={3} fill="#ffffff" />
+        <text x={PAD_LEFT + dispW / 2} y={14} textAnchor="middle" dominantBaseline="middle" fontSize={11} fontWeight="700" fill="#1e293b">
+          {visual.width}{unitLabel ? ` ${unitLabel}` : ''}
+        </text>
+
+        {/* Left Width Ruler */}
+        <line x1={18} y1={PAD_TOP} x2={18} y2={PAD_TOP + dispH} stroke="#64748b" strokeWidth={1.2} />
+        <line x1={13} y1={PAD_TOP} x2={23} y2={PAD_TOP} stroke="#64748b" strokeWidth={1.2} />
+        <line x1={13} y1={PAD_TOP + dispH} x2={23} y2={PAD_TOP + dispH} stroke="#64748b" strokeWidth={1.2} />
+        <text
+          x={14}
+          y={PAD_TOP + dispH / 2}
+          textAnchor="middle"
+          dominantBaseline="middle"
+          fontSize={11}
+          fontWeight="700"
+          fill="#1e293b"
+          transform={`rotate(-90 14 ${PAD_TOP + dispH / 2})`}
+        >
+          {visual.height}{unitLabel ? ` ${unitLabel}` : ''}
+        </text>
+
+        {/* Stock Sheet Background + Waste Hatch */}
+        <g transform={`translate(${PAD_LEFT}, ${PAD_TOP})`}>
+          <rect x={0} y={0} width={dispW} height={dispH} fill="#f1f5f9" stroke="#334155" strokeWidth={2} rx={2} />
+          {showWasteHatch && (
+            <rect x={0} y={0} width={dispW} height={dispH} fill={`url(#${hatchId})`} opacity={0.85} />
+          )}
+
+          {/* Optional Edge Trim Margin Guide */}
+          {trimPx > 0 && dispW > trimPx * 2 && dispH > trimPx * 2 && (
+            <rect
+              x={trimPx}
+              y={trimPx}
+              width={dispW - trimPx * 2}
+              height={dispH - trimPx * 2}
+              fill="none"
+              stroke="#94a3b8"
+              strokeWidth={1}
+              strokeDasharray="4 3"
+            />
+          )}
+
+          {/* Cut Panels */}
+          {safePlacements.map((p, i) => {
+            const mapped = mapPlacementForVisual(p, rawW, rawH, visual.rotate);
+            const px = mapped.x * scale;
+            const py = mapped.y * scale;
+            const pw = mapped.w * scale;
+            const ph = mapped.h * scale;
+            const cx = px + pw / 2;
+            const cy = py + ph / 2;
+            const nameText = `${p.name || ''}${p.rotated ? ' ↻' : ''}`;
+            const dimLabel = `${Number((p.w || 0).toFixed(2))} × ${Number((p.h || 0).toFixed(2))}`;
+            const rotateLabel = ph > pw * 1.25 && nameText.length * 6.5 > pw - 8;
+            const availSpan = (rotateLabel ? ph : pw) - 8;
+            const availCross = (rotateLabel ? pw : ph) - 6;
+            const showName = availSpan > 16 && availCross > 10;
+            const showDimLine = showDimensions && availSpan > 30 && availCross > 22;
+            const maxFsByCross = availCross / (showDimLine ? 2.45 : 1.35);
+            const maxFsByName = nameText.length > 0 ? availSpan / (nameText.length * 0.62) : 13;
+            const fs = Math.max(6.5, Math.min(13, maxFsByCross, maxFsByName));
+            const maxDimFsBySpan = dimLabel.length > 0 ? availSpan / (dimLabel.length * 0.58) : 11;
+            const dimFs = Math.max(6, Math.min(fs - 1.2, maxDimFsBySpan));
+            const isDimmed = highlightedCutKey && String(p.cutKey) !== String(highlightedCutKey);
+            const isHighlighted = highlightedCutKey && String(p.cutKey) === String(highlightedCutKey);
+
+            return (
+              <g
+                key={i}
+                style={{ cursor: 'pointer', transition: 'opacity 0.15s ease' }}
+                opacity={isDimmed ? 0.32 : 1}
+                onMouseEnter={() => onHoverPlacement?.(p)}
+                onMouseLeave={() => onHoverPlacement?.(null)}
+              >
+                <rect
+                  x={px}
+                  y={py}
+                  width={pw}
+                  height={ph}
+                  fill={p.color}
+                  stroke="#f8fafc"
+                  strokeWidth={bladeGapStroke}
+                  rx={1.5}
+                />
+                <rect
+                  x={px}
+                  y={py}
+                  width={pw}
+                  height={ph}
+                  fill="none"
+                  stroke={isHighlighted ? '#0f172a' : '#1e293b'}
+                  strokeWidth={isHighlighted ? 2.2 : 0.9}
+                  opacity={0.92}
+                  rx={1.5}
+                />
+                <g clipPath={`url(#cso-clip-${sheetNum}-${i})`}>
+                  <g transform={rotateLabel ? `rotate(-90 ${cx} ${cy})` : undefined}>
+                    {showName && (
+                      <text
+                        x={cx}
+                        y={cy - (showDimLine ? fs * 0.55 : 0)}
+                        textAnchor="middle"
+                        dominantBaseline="middle"
+                        fontSize={fs}
+                        fill="#ffffff"
+                        fontWeight="700"
+                        style={{ pointerEvents: 'none', textShadow: '0 1px 2px rgba(0,0,0,0.35)' }}
+                      >
+                        {nameText}
+                      </text>
+                    )}
+                    {showDimLine && (
+                      <text
+                        x={cx}
+                        y={cy + fs * 0.72}
+                        textAnchor="middle"
+                        dominantBaseline="middle"
+                        fontSize={dimFs}
+                        fill="#f8fafc"
+                        fontWeight="600"
+                        style={{ pointerEvents: 'none', textShadow: '0 1px 2px rgba(0,0,0,0.35)' }}
+                      >
+                        {dimLabel}
+                      </text>
+                    )}
+                  </g>
+                </g>
+              </g>
+            );
+          })}
+        </g>
+      </svg>
+    </div>
   );
 }
 
@@ -337,6 +524,19 @@ const CutSheetOptimiser = () => {
   const [savingCutSizeId, setSavingCutSizeId] = useState(null);
   const [calcResults, setCalcResults] = useState(null); // { bins, colorMap }
 
+  // CutList Optimizer options & interactive visual controls
+  const [cutPriority, setCutPriority] = useState('optimal'); // 'optimal' | 'horizontal' | 'vertical'
+  const [considerGrain, setConsiderGrain] = useState(false);
+  const [edgeTrim, setEdgeTrim] = useState('0');
+  const [activeSheetIndex, setActiveSheetIndex] = useState(0);
+  const [viewAllSheets, setViewAllSheets] = useState(false);
+  const [zoom, setZoom] = useState(1);
+  const [showDimensions, setShowDimensions] = useState(true);
+  const [showWasteHatch, setShowWasteHatch] = useState(true);
+  const [hoveredPlacement, setHoveredPlacement] = useState(null);
+  const [highlightedCutKey, setHighlightedCutKey] = useState(null);
+  const [cutRotationMap, setCutRotationMap] = useState({}); // { [cutId]: boolean }
+
   const getLatestRevisionForProject = async (projectId) => {
     try {
       const res = await fetch(`/api/cut-optimiser/?project=${encodeURIComponent(projectId)}&ordering=-id&limit=1`, {
@@ -509,12 +709,16 @@ const CutSheetOptimiser = () => {
   }, [recordId]);
 
   const handleAddNewRow = () => {
-    if (!recordId) {
-      alert('Please save the Cut Optimiser record first.');
-      return;
-    }
     setIsAddingNew(true);
     setNewCutSizeForm({ name: '', width: '', length: '', quantity: '1' });
+  };
+
+  const toggleCutRotation = (cutId) => {
+    const key = String(cutId);
+    setCutRotationMap((prev) => {
+      const current = prev[key] !== undefined ? prev[key] : !considerGrain;
+      return { ...prev, [key]: !current };
+    });
   };
 
    const handleCalculate = () => {
@@ -524,18 +728,34 @@ const CutSheetOptimiser = () => {
      const unitObj = unitOptions.find(u => u.value === sheets[0]?.dimension_unit);
      const unitSymbol = unitObj?.symbol || '';
      const kerf = convertMmToUnit(kerfMm, unitSymbol);
+     const trimVal = Math.max(0, parseFloat(edgeTrim) || 0);
+     const trimMm = convertUnitToMm(trimVal, unitSymbol);
      const calculableCutSizes = cutSizes.filter(cs => parseFloat(cs.width) > 0 && parseFloat(cs.length) > 0);
      if (!rawW || !rawH) {
        alert('Please set valid raw sheet dimensions (Length and Width) first.');
+       return;
+     }
+     if (trimVal * 2 >= rawW || trimVal * 2 >= rawH) {
+       alert('Edge trim is too large for the selected stock sheet dimensions.');
        return;
      }
      if (calculableCutSizes.length === 0) {
        alert('Please add at least one cut size first.');
        return;
      }
-     const oversizeCut = calculableCutSizes.find(cs => !canFitInRawSheet(cs.length, cs.width, rawH, rawW));
+     const oversizeCut = calculableCutSizes.find(cs => {
+       const cutKey = String(cs.id ?? '');
+       const allowRot = cutRotationMap[cutKey] !== undefined ? cutRotationMap[cutKey] : !considerGrain;
+       const usableL = rawH - trimVal * 2;
+       const usableW = rawW - trimVal * 2;
+       const l = parseFloat(cs.length);
+       const w = parseFloat(cs.width);
+       const fitsNormal = l <= usableL && w <= usableW;
+       const fitsRotated = allowRot && l <= usableW && w <= usableL;
+       return !fitsNormal && !fitsRotated;
+     });
      if (oversizeCut) {
-       alert(`Cut size "${oversizeCut.name || 'unnamed'}" (${oversizeCut.width} x ${oversizeCut.length}) is bigger than the raw sheet (${rawW} x ${rawH}). Please correct it.`);
+       alert(`Cut size "${oversizeCut.name || 'unnamed'}" (${oversizeCut.length} x ${oversizeCut.width}) does not fit in usable sheet area${considerGrain ? ' (with grain locked)' : ''}.`);
        return;
      }
 
@@ -546,6 +766,7 @@ const CutSheetOptimiser = () => {
         const cutLengthMm = convertUnitToMm(cs.length, unitSymbol);
         const cutWidthMm = convertUnitToMm(cs.width, unitSymbol);
         const cutKey = String(cs.id ?? index + 1);
+        const allowRotation = cutRotationMap[cutKey] !== undefined ? cutRotationMap[cutKey] : !considerGrain;
         return {
           cutKey,
           lineNo: index + 1,
@@ -554,6 +775,7 @@ const CutSheetOptimiser = () => {
           quantity: parseInt(cs.quantity, 10) || 1,
           cutLengthMm,
           cutWidthMm,
+          allowRotation,
           rotated: false,
         };
       });
@@ -564,7 +786,11 @@ const CutSheetOptimiser = () => {
         perCut,
       };
 
-      const packed = buildPackedSheetsForScenario(packedScenario, kerfMm);
+      const packed = buildPackedSheetsForScenario(packedScenario, kerfMm, {
+        considerGrain,
+        cutPriority,
+        edgeTrimMm: trimMm,
+      });
       const binsInDisplayUnit = (Array.isArray(packed?.sheets) ? packed.sheets : []).map((sheet) => ({
         ...sheet,
         placements: (Array.isArray(sheet?.items) ? sheet.items : []).map((item) => {
@@ -593,7 +819,7 @@ const CutSheetOptimiser = () => {
       const totalSheetArea = rawW * rawH * totalSheets;
       const result = {
         bins: binsInDisplayUnit,
-        colorMap: Object.fromEntries(calculableCutSizes.map((cs, idx) => [cs.id, CUT_COLORS[idx % CUT_COLORS.length]])),
+        colorMap: Object.fromEntries(calculableCutSizes.map((cs, idx) => [cs.id, CUT_PALETTE[idx % CUT_PALETTE.length]])),
         totalSheets,
         totalPanelArea,
         totalSheetArea,
@@ -602,12 +828,16 @@ const CutSheetOptimiser = () => {
         kerf: kerf,
         kerfMm,
         kerfInSheetUnit: kerf,
+        edgeTrim: trimVal,
         unplacedCount: packed?.feasible ? 0 : 1,
       };
 
       result.totalWaste = Math.max(result.totalSheetArea - result.totalPanelArea, 0);
       result.yieldPercent = result.totalSheetArea > 0 ? ((result.totalPanelArea / result.totalSheetArea) * 100) : 0;
 
+      setActiveSheetIndex(0);
+      setHoveredPlacement(null);
+      setHighlightedCutKey(null);
       setCalcResults(result);
       // Scroll to results
       setTimeout(() => {
@@ -705,7 +935,6 @@ const CutSheetOptimiser = () => {
         const scale = Math.min(maxLayoutW / visual.width, maxLayoutH / visual.height);
         const layoutW = visual.width * scale;
         const layoutH = Math.max(24, visual.height * scale);
-        const bladeGapStroke = Math.max(0.8, (calcResults.kerfMm || 0) * 0.75);
 
         if (currentY + layoutH + 18 > pageHeight - margin) {
           doc.addPage();
@@ -713,17 +942,16 @@ const CutSheetOptimiser = () => {
         }
 
         doc.setFontSize(9);
-        doc.text(`Raw Sheet ${idx + 1} of ${calcResults.bins.length} - ${bin.placements.length} pieces`, margin, currentY);
+        doc.setTextColor(15, 23, 42);
+        doc.text(`Raw Sheet ${idx + 1} of ${calcResults.bins.length} (${rawSizeDisplay}) - ${bin.placements.length} pieces`, margin, currentY);
         currentY += 1.5;
 
         const sheetY = currentY + 2;
-        doc.setFillColor(11, 61, 68);
-        doc.setDrawColor(37, 210, 195);
+        // Clean light sheet background so kerf gaps between panels stay clearly visible
+        doc.setFillColor(241, 245, 249);
+        doc.setDrawColor(100, 116, 139);
+        doc.setLineWidth(0.35);
         doc.rect(margin, sheetY, layoutW, layoutH, 'FD');
-
-        doc.setTextColor(220, 249, 255);
-        doc.setFontSize(8);
-        doc.text(`Raw: ${rawSizeDisplay}`, margin + 2, sheetY + 4);
 
         (Array.isArray(bin?.placements) ? bin.placements : []).forEach((p) => {
           const mapped = mapPlacementForVisual(p, rawW, rawH, visual.rotate);
@@ -739,17 +967,28 @@ const CutSheetOptimiser = () => {
             b: parseInt(hex.substring(4, 6), 16) || 167,
           };
           doc.setFillColor(rgb.r, rgb.g, rgb.b);
-          doc.setDrawColor(11, 61, 68);
-          doc.setLineWidth(bladeGapStroke);
+          doc.setDrawColor(226, 232, 240);
+          doc.setLineWidth(0.18);
           doc.rect(px, py, pw, ph, 'FD');
-          doc.setDrawColor(20, 30, 40);
-          doc.setLineWidth(0.25);
-          doc.rect(px, py, pw, ph);
 
-          if (pw > 12 && ph > 7) {
+          const nameLabel = String(p.name || 'Cut');
+          const dimLabel = `${Number((p.w || 0).toFixed(1))}x${Number((p.h || 0).toFixed(1))}`;
+          const isTallStrip = ph > pw * 1.35 && pw < 18 && ph > 18;
+          if (isTallStrip) {
             doc.setTextColor(255, 255, 255);
-            doc.setFontSize(6.8);
-            doc.text(String(p.name || 'Cut'), px + pw / 2, py + ph / 2 + 1.2, { align: 'center' });
+            doc.setFontSize(Math.max(4.8, Math.min(6.8, pw * 0.48)));
+            doc.text(nameLabel, px + pw / 2 + 1, py + ph / 2, { align: 'center', angle: 90 });
+          } else if (pw > 10 && ph > 6) {
+            doc.setTextColor(255, 255, 255);
+            const fs = Math.max(5, Math.min(7, pw / Math.max(4, nameLabel.length * 0.55)));
+            doc.setFontSize(fs);
+            if (pw > 16 && ph > 11) {
+              doc.text(nameLabel, px + pw / 2, py + ph / 2 - 0.8, { align: 'center' });
+              doc.setFontSize(Math.max(4.5, fs - 1.2));
+              doc.text(dimLabel, px + pw / 2, py + ph / 2 + 2.2, { align: 'center' });
+            } else {
+              doc.text(nameLabel, px + pw / 2, py + ph / 2 + 1, { align: 'center' });
+            }
           }
         });
 
@@ -857,11 +1096,6 @@ const CutSheetOptimiser = () => {
     };
 
     const handleSaveNewCutSize = async () => {
-     if (!recordId) {
-       alert('Please save the Cut Optimiser record first.');
-       return;
-     }
-
      if (!newCutSizeForm.width || !newCutSizeForm.length) {
        alert('Width and Length are required.');
        return;
@@ -873,7 +1107,7 @@ const CutSheetOptimiser = () => {
      const cutLength = parseFloat(newCutSizeForm.length);
      const cutWidth = parseFloat(newCutSizeForm.width);
 
-     if (!canFitInRawSheet(cutLength, cutWidth, rawH, rawW)) {
+     if (rawW > 0 && rawH > 0 && !canFitInRawSheet(cutLength, cutWidth, rawH, rawW)) {
        alert(`Cut size dimensions (${cutWidth} x ${cutLength}) are bigger than raw sheet size (${rawW} x ${rawH}), even after rotation. Please adjust the cut size or raw sheet dimensions.`);
        return;
      }
@@ -883,6 +1117,20 @@ const CutSheetOptimiser = () => {
      const isDuplicate = cutSizes.some(cs => (cs.name || '').trim().toLowerCase() === newName);
      if (isDuplicate) {
        alert(`A cut size named "${newCutSizeForm.name.trim() || '(blank)'}" already exists in this record. Please use a unique name.`);
+       return;
+     }
+
+     if (!recordId) {
+       const localItem = {
+         id: `local-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+         name: newCutSizeForm.name || `Panel ${cutSizes.length + 1}`,
+         length: newCutSizeForm.length,
+         width: newCutSizeForm.width,
+         quantity: parseInt(newCutSizeForm.quantity, 10) || 1,
+       };
+       setCutSizes((prev) => [...prev, localItem]);
+       setIsAddingNew(true);
+       setNewCutSizeForm({ name: '', width: '', length: '', quantity: '1' });
        return;
      }
 
@@ -921,11 +1169,6 @@ const CutSheetOptimiser = () => {
   };
 
   const handleSaveEditCutSize = async (cutSizeId) => {
-    if (!recordId) {
-      alert('Please save the Cut Optimiser record first.');
-      return;
-    }
-
     if (!editCutSizeForm.width || !editCutSizeForm.length) {
       alert('Width and Length are required.');
       return;
@@ -933,7 +1176,7 @@ const CutSheetOptimiser = () => {
 
     const rawW = parseFloat(sheets[0]?.raw_sheet_width || 0);
     const rawH = parseFloat(sheets[0]?.raw_sheet_length || 0);
-    if (!canFitInRawSheet(editCutSizeForm.length, editCutSizeForm.width, rawH, rawW)) {
+    if (rawW > 0 && rawH > 0 && !canFitInRawSheet(editCutSizeForm.length, editCutSizeForm.width, rawH, rawW)) {
       alert(`Cut size dimensions (${editCutSizeForm.width} x ${editCutSizeForm.length}) are bigger than raw sheet size (${rawW} x ${rawH}), even after rotation. Please adjust the cut size or raw sheet dimensions.`);
       return;
     }
@@ -943,6 +1186,25 @@ const CutSheetOptimiser = () => {
     const isDuplicate = cutSizes.some(cs => cs.id !== cutSizeId && (cs.name || '').trim().toLowerCase() === editName);
     if (isDuplicate) {
       alert(`A cut size named "${editCutSizeForm.name.trim() || '(blank)'}" already exists in this record. Please use a unique name.`);
+      return;
+    }
+
+    if (!recordId || String(cutSizeId).startsWith('local-')) {
+      setCutSizes((prev) =>
+        prev.map((cs) =>
+          cs.id === cutSizeId
+            ? {
+                ...cs,
+                name: editCutSizeForm.name,
+                length: editCutSizeForm.length,
+                width: editCutSizeForm.width,
+                quantity: parseInt(editCutSizeForm.quantity, 10) || 1,
+              }
+            : cs
+        )
+      );
+      setEditingCutSizeId(null);
+      setEditCutSizeForm({ name: '', width: '', length: '', quantity: '1' });
       return;
     }
 
@@ -976,7 +1238,10 @@ const CutSheetOptimiser = () => {
 
   const handleDeleteCutSize = async (cutSizeId) => {
     if (!window.confirm('Are you sure you want to delete this cut size?')) return;
-    if (!recordId) return;
+    if (!recordId || String(cutSizeId).startsWith('local-')) {
+      setCutSizes((prev) => prev.filter((cs) => cs.id !== cutSizeId));
+      return;
+    }
 
     try {
       const res = await fetch(`/api/cut-optimiser/${recordId}/cut-sizes/${cutSizeId}/`, {
@@ -1070,141 +1335,297 @@ const CutSheetOptimiser = () => {
   const renderResultsSection = () => {
     if (!calcResults) return null;
 
+    const unitObj = unitOptions.find(u => u.value === sheets[0]?.dimension_unit);
+    const unitSymbol = unitObj?.symbol || '';
+    const [panelAreaM2, panelAreaFt2] = convertAreaToStandard(calcResults.totalPanelArea, unitSymbol);
+    const [wasteAreaM2, wasteAreaFt2] = convertAreaToStandard(calcResults.totalWaste, unitSymbol);
+    const totalPieces = cutSizes.reduce((s, cs) => s + (parseInt(cs.quantity, 10) || 1), 0);
+    const yieldPct = Number(calcResults.yieldPercent || 0);
+    const wastePct = Math.max(0, 100 - yieldPct);
+    const yieldColor = yieldPct >= 75 ? '#16a34a' : yieldPct >= 50 ? '#d97706' : '#dc2626';
+    const totalBins = calcResults.bins.length;
+    const safeActiveIdx = Math.min(activeSheetIndex, Math.max(0, totalBins - 1));
+    const visibleBins = viewAllSheets
+      ? calcResults.bins.map((bin, idx) => ({ bin, idx }))
+      : totalBins > 0
+        ? [{ bin: calcResults.bins[safeActiveIdx], idx: safeActiveIdx }]
+        : [];
+
+    const rows = buildCutReportRows(
+      cutSizes,
+      calcResults.bins,
+      parseFloat(sheets[0]?.raw_sheet_length),
+      parseFloat(sheets[0]?.raw_sheet_width),
+    );
+
     return (
       <div id="cut-optimiser-results" style={{ marginTop: 0 }}>
-        <h2 style={{ marginBottom: 8 }}>
-          Results
-          <button
-            type="button"
-            onClick={() => setCalcResults(null)}
-            style={{ marginLeft: 16, fontSize: '0.8rem', padding: '2px 10px', cursor: 'pointer', borderRadius: 4, border: '1px solid #ccc', background: '#fff', color: '#555' }}
-          >✕ Clear</button>
-        </h2>
-        <p style={{ marginBottom: 16, color: '#444' }}>
-          <b>{calcResults.bins.length}</b> raw sheet{calcResults.bins.length !== 1 ? 's' : ''} required for{' '}
-          <b>{cutSizes.reduce((s, cs) => s + (parseInt(cs.quantity, 10) || 1), 0)}</b> pieces across{' '}
-          <b>{cutSizes.length}</b> cut size{cutSizes.length !== 1 ? 's' : ''}.
-        </p>
-
-        {/* Summary Section */}
-        {(() => {
-          const unitObj = unitOptions.find(u => u.value === sheets[0]?.dimension_unit);
-          const unitSymbol = unitObj?.symbol || '';
-          const [panelAreaM2, panelAreaFt2] = convertAreaToStandard(calcResults.totalPanelArea, unitSymbol);
-          const [sheetAreaM2, sheetAreaFt2] = convertAreaToStandard(calcResults.totalSheetArea, unitSymbol);
-          const [wasteAreaM2, wasteAreaFt2] = convertAreaToStandard(calcResults.totalWaste, unitSymbol);
-
-          return (
-            <div style={{ backgroundColor: '#124b56', color: '#f2fbff', border: '1px solid #1f6a78', padding: '12px', borderRadius: '6px', marginBottom: '20px', fontSize: '0.95rem', lineHeight: '1.6' }}>
-              <div style={{ marginBottom: 8 }}>
-                <strong>Best Option:</strong> {sheets[0]?.raw_sheet_name || 'Raw Sheet'} ({formatDimsLongFirst(sheets[0]?.raw_sheet_width, sheets[0]?.raw_sheet_length)} {unitSymbol}) - {calcResults.totalSheets} sheet{calcResults.totalSheets !== 1 ? 's' : ''}
-              </div>
-              <div style={{ marginBottom: 8 }}>
-                <strong>Dimension Unit:</strong> {unitSymbol} | <strong>Kerf:</strong> {Number(calcResults.kerfMm || 0).toFixed(3)} mm ({Number(calcResults.kerfInSheetUnit || calcResults.kerf || 0).toFixed(4)} {unitSymbol})
-              </div>
-              <div style={{ marginBottom: 8 }}>
-                <strong>Panel Area:</strong> {panelAreaM2.toFixed(3)} m² ({panelAreaFt2.toFixed(2)} ft²)
-              </div>
-              <div style={{ marginBottom: 8 }}>
-                <strong>Sheet Area:</strong> {sheetAreaM2.toFixed(3)} m² ({sheetAreaFt2.toFixed(2)} ft²)
-              </div>
-              <div>
-                <strong>Waste:</strong> {wasteAreaM2.toFixed(3)} m² ({wasteAreaFt2.toFixed(2)} ft²) | <strong>Yield:</strong> {calcResults.yieldPercent.toFixed(1)}%
-              </div>
+        {/* KPI Summary Strip */}
+        <div className="cso-kpi-grid">
+          <div className="cso-kpi">
+            <div className="cso-kpi__label">Stock Sheets</div>
+            <div className="cso-kpi__value">{calcResults.totalSheets}</div>
+            <div className="cso-kpi__sub">
+              {formatDimsLongFirst(sheets[0]?.raw_sheet_width, sheets[0]?.raw_sheet_length)} {unitSymbol}
             </div>
-          );
-        })()}
-
-        {/* PDF/Excel Download */}
-        <div style={{ marginBottom: 20, display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-          <button
-            type="button"
-            className="modal-btn modal-btn--save"
-            onClick={generatePDFReport}
-            style={{ padding: '8px 16px', fontSize: '0.9rem' }}
-          >
-            Download PDF Report
-          </button>
-          <button
-            type="button"
-            className="modal-btn"
-            onClick={downloadExcelReport}
-            style={{ padding: '8px 16px', fontSize: '0.9rem' }}
-          >
-            Download Excel Report
-          </button>
+          </div>
+          <div className="cso-kpi">
+            <div className="cso-kpi__label">Material Yield</div>
+            <div className="cso-kpi__value" style={{ color: yieldColor }}>{yieldPct.toFixed(1)}%</div>
+            <div className="cso-progress">
+              <div className="cso-progress__fill" style={{ width: `${Math.min(100, yieldPct)}%`, background: yieldColor }} />
+            </div>
+            <div className="cso-kpi__sub">{panelAreaM2.toFixed(2)} m² ({panelAreaFt2.toFixed(1)} ft²)</div>
+          </div>
+          <div className="cso-kpi">
+            <div className="cso-kpi__label">Total Waste</div>
+            <div className="cso-kpi__value">{wastePct.toFixed(1)}%</div>
+            <div className="cso-kpi__sub">{wasteAreaM2.toFixed(2)} m² ({wasteAreaFt2.toFixed(1)} ft²)</div>
+          </div>
+          <div className="cso-kpi">
+            <div className="cso-kpi__label">Panels & Kerf</div>
+            <div className="cso-kpi__value">{totalPieces} pcs</div>
+            <div className="cso-kpi__sub">
+              {cutSizes.length} size{cutSizes.length !== 1 ? 's' : ''} • Kerf {Number(calcResults.kerfMm || 0).toFixed(1)} mm
+            </div>
+          </div>
         </div>
 
-        {/* Cut table similar to reference report */}
-        {(() => {
-          const rows = buildCutReportRows(
-            cutSizes,
-            calcResults.bins,
-            parseFloat(sheets[0]?.raw_sheet_length),
-            parseFloat(sheets[0]?.raw_sheet_width),
-          );
-          const unitObj = unitOptions.find(u => u.value === sheets[0]?.dimension_unit);
-          const unitSymbol = unitObj?.symbol || '';
-          return (
-            <div className="users-table-wrap" style={{ marginBottom: 18 }}>
+        {/* Visual Cutting Diagram Card */}
+        <div className="cso-card">
+          <div className="cso-card__header">
+            <h3 className="cso-card__title">
+              Visual Cutting Diagram
+              <span className="cso-card__badge">{sheets[0]?.raw_sheet_name || 'Stock Sheet'}</span>
+            </h3>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="cso-tool-btn"
+                onClick={generatePDFReport}
+                style={{ background: '#0f766e', borderColor: '#0f766e', color: '#fff' }}
+              >
+                PDF Report
+              </button>
+              <button
+                type="button"
+                className="cso-tool-btn"
+                onClick={downloadExcelReport}
+              >
+                Excel
+              </button>
+              <button
+                type="button"
+                className="cso-tool-btn"
+                onClick={() => setCalcResults(null)}
+              >
+                ✕ Clear
+              </button>
+            </div>
+          </div>
+
+          <div className="cso-card__body">
+            {/* Toolbar: Pager + View Mode + Zoom + Toggles */}
+            <div className="cso-viewer-toolbar">
+              <div className="cso-pager">
+                <button
+                  type="button"
+                  className="cso-tool-btn"
+                  disabled={viewAllSheets || safeActiveIdx <= 0}
+                  onClick={() => setActiveSheetIndex((i) => Math.max(0, i - 1))}
+                  title="Previous Sheet"
+                >
+                  <BsChevronLeft />
+                </button>
+                <span style={{ fontSize: '0.82rem', fontWeight: 700, color: '#0f172a', padding: '0 4px' }}>
+                  {viewAllSheets ? `All ${totalBins} Sheets` : `Sheet ${safeActiveIdx + 1} of ${totalBins}`}
+                </span>
+                <button
+                  type="button"
+                  className="cso-tool-btn"
+                  disabled={viewAllSheets || safeActiveIdx >= totalBins - 1}
+                  onClick={() => setActiveSheetIndex((i) => Math.min(totalBins - 1, i + 1))}
+                  title="Next Sheet"
+                >
+                  <BsChevronRight />
+                </button>
+                {totalBins > 1 && (
+                  <button
+                    type="button"
+                    className={`cso-tool-btn ${viewAllSheets ? 'is-active' : ''}`}
+                    onClick={() => setViewAllSheets((v) => !v)}
+                  >
+                    {viewAllSheets ? 'Single Sheet' : 'Show All'}
+                  </button>
+                )}
+              </div>
+
+              <div className="cso-pager">
+                <button
+                  type="button"
+                  className="cso-tool-btn"
+                  onClick={() => setZoom((z) => Math.max(0.6, Number((z - 0.2).toFixed(2))))}
+                  title="Zoom Out"
+                >
+                  <BsZoomOut />
+                </button>
+                <button
+                  type="button"
+                  className="cso-tool-btn"
+                  onClick={() => setZoom(1)}
+                  title="Reset Zoom"
+                >
+                  {Math.round(zoom * 100)}%
+                </button>
+                <button
+                  type="button"
+                  className="cso-tool-btn"
+                  onClick={() => setZoom((z) => Math.min(2.2, Number((z + 0.2).toFixed(2))))}
+                  title="Zoom In"
+                >
+                  <BsZoomIn />
+                </button>
+                <button
+                  type="button"
+                  className={`cso-tool-btn ${showDimensions ? 'is-active' : ''}`}
+                  onClick={() => setShowDimensions((v) => !v)}
+                >
+                  Dims
+                </button>
+                <button
+                  type="button"
+                  className={`cso-tool-btn ${showWasteHatch ? 'is-active' : ''}`}
+                  onClick={() => setShowWasteHatch((v) => !v)}
+                >
+                  Waste Hatch
+                </button>
+              </div>
+            </div>
+
+            {/* Live Panel Inspector Bar */}
+            <div className="cso-inspector-bar">
+              {hoveredPlacement ? (
+                <>
+                  <span>
+                    <strong style={{ color: '#38bdf8' }}>{hoveredPlacement.name}</strong>
+                    {' '}• Cut Size: <b>{Number((hoveredPlacement.w || 0).toFixed(2))} × {Number((hoveredPlacement.h || 0).toFixed(2))} {unitSymbol}</b>
+                  </span>
+                  <span>
+                    Pos: ({Number((hoveredPlacement.x || 0).toFixed(1))}, {Number((hoveredPlacement.y || 0).toFixed(1))})
+                    {' '}• {hoveredPlacement.rotated ? '↻ Rotated 90°' : 'Normal orientation'}
+                  </span>
+                </>
+              ) : (
+                <span style={{ color: '#cbd5e1' }}>
+                  Hover any panel in the diagram or legend below to inspect dimensions, coordinates, and orientation.
+                </span>
+              )}
+            </div>
+
+            {/* SVG Canvas Area */}
+            <div className="cso-sheet-canvas-wrap">
+              {visibleBins.map(({ bin, idx }) => (
+                <SheetSVG
+                  key={idx}
+                  sheetNum={idx + 1}
+                  placements={bin.placements}
+                  rawW={parseFloat(sheets[0]?.raw_sheet_length)}
+                  rawH={parseFloat(sheets[0]?.raw_sheet_width)}
+                  unitLabel={unitSymbol}
+                  kerfThickness={calcResults.kerfInSheetUnit || calcResults.kerf || 0}
+                  edgeTrim={calcResults.edgeTrim || 0}
+                  zoom={zoom}
+                  showDimensions={showDimensions}
+                  showWasteHatch={showWasteHatch}
+                  highlightedCutKey={highlightedCutKey}
+                  onHoverPlacement={setHoveredPlacement}
+                />
+              ))}
+            </div>
+
+            {/* Interactive Color Legend */}
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem 1rem' }}>
+              {cutSizes.map((cs, idx) => {
+                const swatchColor = calcResults.colorMap[cs.id] || CUT_PALETTE[idx % CUT_PALETTE.length];
+                const isActive = highlightedCutKey && String(highlightedCutKey) === String(cs.id);
+                return (
+                  <div
+                    key={cs.id}
+                    onMouseEnter={() => setHighlightedCutKey(String(cs.id))}
+                    onMouseLeave={() => setHighlightedCutKey(null)}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      padding: '3px 8px',
+                      borderRadius: 6,
+                      cursor: 'pointer',
+                      background: isActive ? '#e0f2fe' : '#f8fafc',
+                      border: isActive ? '1px solid #0284c7' : '1px solid #e2e8f0',
+                    }}
+                  >
+                    <span className="cso-color-dot" style={{ background: swatchColor }} />
+                    <span style={{ fontSize: '0.82rem' }}>
+                      <b>{cs.name || '—'}</b> ({formatDimsLongFirst(cs.width, cs.length)}) × {cs.quantity || 1}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        {/* Cut Breakdown Table */}
+        <div className="cso-card">
+          <div className="cso-card__header">
+            <h3 className="cso-card__title">Cut Breakdown</h3>
+            <span className="cso-card__badge">{rows.length} panel type{rows.length !== 1 ? 's' : ''}</span>
+          </div>
+          <div className="cso-card__body" style={{ padding: 0 }}>
+            <div className="users-table-wrap" style={{ boxShadow: 'none', border: 'none', borderRadius: 0 }}>
               <table className="users-table">
                 <thead>
                   <tr>
-                    <th>Cut #</th>
-                    <th>Cut Name</th>
+                    <th>#</th>
+                    <th>Panel Name</th>
                     <th>Size</th>
                     <th>Qty</th>
                     <th>Per Sheet</th>
                     <th>Sheets</th>
-                    <th>Best Fit</th>
+                    <th>Orientation</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {rows.map(row => (
-                    <tr key={`report-row-${row.no}-${row.name}`}>
-                      <td>{row.no}</td>
-                      <td>{row.name}</td>
-                      <td>{row.size} {unitSymbol}</td>
-                      <td>{row.qty}</td>
-                      <td>{row.perSheet}</td>
-                      <td>{row.sheets}</td>
-                      <td>{row.bestFit}</td>
-                    </tr>
-                  ))}
+                  {rows.map((row, idx) => {
+                    const cs = cutSizes[idx];
+                    const swatchColor = cs ? (calcResults.colorMap[cs.id] || CUT_PALETTE[idx % CUT_PALETTE.length]) : CUT_PALETTE[idx % CUT_PALETTE.length];
+                    return (
+                      <tr
+                        key={`report-row-${row.no}-${row.name}`}
+                        onMouseEnter={() => cs && setHighlightedCutKey(String(cs.id))}
+                        onMouseLeave={() => setHighlightedCutKey(null)}
+                        style={{ cursor: 'pointer' }}
+                      >
+                        <td>{row.no}</td>
+                        <td>
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                            <span className="cso-color-dot" style={{ background: swatchColor }} />
+                            <span>{row.name}</span>
+                          </span>
+                        </td>
+                        <td>{row.size} {unitSymbol}</td>
+                        <td>{row.qty}</td>
+                        <td>{row.perSheet}</td>
+                        <td>{row.sheets}</td>
+                        <td>{row.bestFit}</td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
-          );
-        })()}
-
-        {/* Legend */}
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem 1.2rem', marginBottom: 20 }}>
-          {cutSizes.map(cs => (
-            <div key={cs.id} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <span style={{ display: 'inline-block', width: 16, height: 16, borderRadius: 3, background: calcResults.colorMap[cs.id], border: '1px solid #333' }} />
-              <span style={{ fontSize: '0.88rem' }}>
-                <b>{cs.name || '—'}</b> ({formatDimsLongFirst(cs.width, cs.length)}) × {cs.quantity || 1}
-              </span>
-            </div>
-          ))}
+          </div>
         </div>
-
-        <h3 style={{ margin: '8px 0 10px 0' }}>Visual View ({sheets[0]?.raw_sheet_name || 'Sheet A'})</h3>
-        {/* Per-sheet SVG */}
-        {calcResults.bins.map((bin, idx) => {
-          const unitObj = unitOptions.find(u => u.value === sheets[0]?.dimension_unit);
-          return (
-            <SheetSVG
-              key={idx}
-              sheetNum={idx + 1}
-              placements={bin.placements}
-              rawW={parseFloat(sheets[0]?.raw_sheet_length)}
-              rawH={parseFloat(sheets[0]?.raw_sheet_width)}
-              unitLabel={unitObj?.symbol || ''}
-              kerfThickness={calcResults.kerfInSheetUnit || calcResults.kerf || 0}
-            />
-          );
-        })}
       </div>
     );
   };
@@ -1228,143 +1649,226 @@ const CutSheetOptimiser = () => {
             <div style={{ textAlign: 'center', padding: '2rem' }}>Loading...</div>
         ) : (
             <form onSubmit={handleSubmit}>
-              <h2>Project Details</h2>
-              <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', marginBottom: 16 }}>
-                <div style={{ flex: 1, minWidth: 220 }}>
-                  <label>Project Name:<br />
-                    <select className="auth-input" value={projectId} onChange={e => setProjectId(e.target.value)} required disabled={loadingProjects}>
-                      <option value="" disabled>Select Project</option>
-                      {projectOptions.map(opt => (
+              {/* Project Details Card */}
+              <div className="cso-card">
+                <div className="cso-card__header">
+                  <h2 className="cso-card__title">Project Details</h2>
+                  <span className="cso-card__badge">
+                    {cutOptimiserId ? cutOptimiserId : 'Unsaved Draft (Quick Calculate Ready)'}
+                  </span>
+                </div>
+                <div className="cso-card__body">
+                  <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap' }}>
+                    <div style={{ flex: 1.5, minWidth: 220 }}>
+                      <label className="cso-option-label">Project Name</label>
+                      <select className="auth-input" value={projectId} onChange={e => setProjectId(e.target.value)} required disabled={loadingProjects}>
+                        <option value="" disabled>Select Project</option>
+                        {projectOptions.map(opt => (
                           <option key={opt.value} value={opt.value}>{opt.label}</option>
-                      ))}
-                    </select>
-                  </label>
-                </div>
-                <div style={{ flex: 1, minWidth: 120 }}>
-                  <label>Revision:<br />
-                    <input className="auth-input" type="text" value={revision} disabled />
-                  </label>
-                </div>
-                <div style={{ flex: 1, minWidth: 180 }}>
-                  <label>Cut Optimiser ID:<br />
-                    <input className="auth-input" type="text" value={cutOptimiserId} disabled placeholder="(auto-generated on save)" />
-                  </label>
-                </div>
-                <div style={{ flex: 1, minWidth: 180 }}>
-                  <label>Updated By:<br />
-                    <input className="auth-input" type="text" value={currentUser?.username} disabled />
-                  </label>
+                        ))}
+                      </select>
+                    </div>
+                    <div style={{ flex: 0.6, minWidth: 100 }}>
+                      <label className="cso-option-label">Revision</label>
+                      <input className="auth-input" type="text" value={revision} disabled />
+                    </div>
+                    <div style={{ flex: 1, minWidth: 160 }}>
+                      <label className="cso-option-label">Cut Optimiser ID</label>
+                      <input className="auth-input" type="text" value={cutOptimiserId} disabled placeholder="(auto on save)" />
+                    </div>
+                    <div style={{ flex: 1, minWidth: 150 }}>
+                      <label className="cso-option-label">Updated By</label>
+                      <input className="auth-input" type="text" value={currentUser?.username || ''} disabled />
+                    </div>
+                  </div>
                 </div>
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.5rem', alignItems: 'start' }}>
+
+              <div className="cso-workspace">
+                {/* LEFT COLUMN: Stock Sheet + Cutting Options + Required Panels */}
                 <div>
-                  <h2>Sheet Details</h2>
-                  {loadingUnits ? <p className="users-status">Loading units...</p> : null}
-                  <div className="users-table-wrap" style={{ maxWidth: 900, marginBottom: 16 }}>
-                    <table className="users-table">
-                     <thead>
-                     <tr>
-                       <th>Name</th>
-                       <th>Length</th>
-                       <th>Width</th>
-                       <th>Unit</th>
-                       <th>Kerf (Blade Thickness)</th>
-                       <th></th>
-                     </tr>
-                     </thead>
-                    <tbody>
-                    {sheets.map((sheet, idx) => (
-                        <tr key={idx}>
-                          <td>
-                            <input className="auth-input" type="text" value={sheet.raw_sheet_name} onChange={e => handleSheetChange(idx, 'raw_sheet_name', e.target.value)} required />
-                          </td>
-                          <td>
-                            <input className="auth-input" type="number" value={sheet.raw_sheet_length} onChange={e => handleSheetChange(idx, 'raw_sheet_length', e.target.value)} required min={0} />
-                          </td>
-                          <td>
-                            <input className="auth-input" type="number" value={sheet.raw_sheet_width} onChange={e => handleSheetChange(idx, 'raw_sheet_width', e.target.value)} required min={0} />
-                          </td>
-                           <td>
-                             <select className="auth-input" value={sheet.dimension_unit} onChange={e => handleSheetChange(idx, 'dimension_unit', e.target.value)} required>
-                               <option value="" disabled>Select</option>
-                               {unitOptions.map(opt => (
-                                   <option key={opt.value} value={opt.value}>{opt.label}</option>
-                               ))}
-                             </select>
-                           </td>
-                           <td>
-                             <input className="auth-input" type="number" value={sheet.raw_sheet_blade_thk} onChange={e => handleSheetChange(idx, 'raw_sheet_blade_thk', e.target.value)} min={0} step="0.01" />
-                           </td>
-                           <td>
-                            {sheets.length > 1 && (
-                                <button type="button" className="users-action users-action--delete" aria-label="Remove Sheet" title="Remove Sheet" onClick={() => removeSheet(idx)} style={{ marginLeft: 4 }}>Remove</button>
-                            )}
-                          </td>
-                        </tr>
-                    ))}
-                    </tbody>
-                    </table>
-                  </div>
-
-                  {/* Removed '+ Add Another Sheet' button as per request */}
-
-                  <div style={{ marginTop: 24, marginBottom: 18 }}>
-                    <button type="submit" className="modal-btn modal-btn--save" disabled={saving || loadingUnits}>
-                      {saving ? 'Saving...' : (isEdit ? 'Update' : 'Save')}
-                    </button>
-                  </div>
-
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap', marginBottom: 0 }}>
-                    <h2 style={{ margin: 0 }}>Cut Sizes</h2>
-                    {cutOptimiserId && (
-                      <>
-                        <button
-                            type="button"
-                            className="modal-btn"
-                            onClick={handleAddNewRow}
-                            disabled={loadingCutSizes || isAddingNew}
-                        >
-                          + Add Cut Size
+                  {/* Stock Sheet Card */}
+                  <div className="cso-card">
+                    <div className="cso-card__header">
+                      <h2 className="cso-card__title">Stock Sheet</h2>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+                        {success && <span className="users-status users-status--success" style={{ margin: 0, padding: '0.2rem 0.6rem', fontSize: '0.8rem' }}>{success}</span>}
+                        {error && <span className="users-status users-status--error" style={{ margin: 0, padding: '0.2rem 0.6rem', fontSize: '0.8rem' }}>{error}</span>}
+                        <button type="submit" className="cso-tool-btn" style={{ background: '#0f766e', borderColor: '#0f766e', color: '#fff' }} disabled={saving || loadingUnits}>
+                          {saving ? 'Saving...' : (isEdit ? 'Update Record' : 'Save Record')}
                         </button>
-                        <button
-                            type="button"
-                            className="modal-btn modal-btn--save"
-                            onClick={handleCalculate}
-                            disabled={loadingCutSizes || cutSizes.length === 0}
-                        >
-                          Calculate
-                        </button>
-                      </>
-                    )}
-                  </div>
-                  {loadingCutSizes && <p className="users-status">Loading cut sizes...</p>}
-
-                  {(cutSizes.length > 0 || isAddingNew) ? (
-                      <div className="users-table-wrap" style={{ maxWidth: 900, marginBottom: 16 }}>
+                      </div>
+                    </div>
+                    <div className="cso-card__body" style={{ padding: 0 }}>
+                      {loadingUnits ? <p className="users-status" style={{ padding: '0.75rem' }}>Loading units...</p> : null}
+                      <div className="users-table-wrap" style={{ boxShadow: 'none', border: 'none', borderRadius: 0 }}>
                         <table className="users-table">
                           <thead>
-                          <tr>
-                            <th>Name</th>
-                            <th>Length</th>
-                            <th>Width</th>
-                            <th>Quantity</th>
-                            <th>Actions</th>
-                          </tr>
+                            <tr>
+                              <th>Name</th>
+                              <th>Length</th>
+                              <th>Width</th>
+                              <th>Unit</th>
+                              <th>Kerf (mm)</th>
+                              <th></th>
+                            </tr>
                           </thead>
                           <tbody>
-                          {isAddingNew && (
-                              <tr style={{ backgroundColor: '#f0f0f0' }}>
+                            {sheets.map((sheet, idx) => (
+                              <tr key={idx}>
                                 <td>
-                                  <input
+                                  <input className="auth-input" type="text" value={sheet.raw_sheet_name} onChange={e => handleSheetChange(idx, 'raw_sheet_name', e.target.value)} required />
+                                </td>
+                                <td>
+                                  <input className="auth-input" type="number" value={sheet.raw_sheet_length} onChange={e => handleSheetChange(idx, 'raw_sheet_length', e.target.value)} required min={0} step="0.01" />
+                                </td>
+                                <td>
+                                  <input className="auth-input" type="number" value={sheet.raw_sheet_width} onChange={e => handleSheetChange(idx, 'raw_sheet_width', e.target.value)} required min={0} step="0.01" />
+                                </td>
+                                <td>
+                                  <select className="auth-input" value={sheet.dimension_unit} onChange={e => handleSheetChange(idx, 'dimension_unit', e.target.value)} required>
+                                    <option value="" disabled>Select</option>
+                                    {unitOptions.map(opt => (
+                                      <option key={opt.value} value={opt.value}>{opt.label}</option>
+                                    ))}
+                                  </select>
+                                </td>
+                                <td>
+                                  <input className="auth-input" type="number" value={sheet.raw_sheet_blade_thk} onChange={e => handleSheetChange(idx, 'raw_sheet_blade_thk', e.target.value)} min={0} step="0.01" />
+                                </td>
+                                <td>
+                                  {sheets.length > 1 && (
+                                    <button type="button" className="users-action users-action--delete" aria-label="Remove Sheet" title="Remove Sheet" onClick={() => removeSheet(idx)}>Remove</button>
+                                  )}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Cutting Options Card */}
+                  <div className="cso-card">
+                    <div className="cso-card__header">
+                      <h2 className="cso-card__title">Cutting Options</h2>
+                    </div>
+                    <div className="cso-card__body">
+                      <div className="cso-options-grid">
+                        <div>
+                          <span className="cso-option-label">Optimization Priority</span>
+                          <div className="cso-segmented">
+                            <button
+                              type="button"
+                              className={`cso-segmented__btn ${cutPriority === 'optimal' ? 'is-active' : ''}`}
+                              onClick={() => setCutPriority('optimal')}
+                            >
+                              Least Waste
+                            </button>
+                            <button
+                              type="button"
+                              className={`cso-segmented__btn ${cutPriority === 'horizontal' ? 'is-active' : ''}`}
+                              onClick={() => setCutPriority('horizontal')}
+                            >
+                              Lengthwise
+                            </button>
+                            <button
+                              type="button"
+                              className={`cso-segmented__btn ${cutPriority === 'vertical' ? 'is-active' : ''}`}
+                              onClick={() => setCutPriority('vertical')}
+                            >
+                              Widthwise
+                            </button>
+                          </div>
+                        </div>
+
+                        <div>
+                          <span className="cso-option-label">Grain Direction</span>
+                          <label className={`cso-toggle-pill ${considerGrain ? 'is-on' : ''}`}>
+                            <span>{considerGrain ? 'Grain Locked (No Rotate)' : 'Allow 90° Rotation'}</span>
+                            <input
+                              type="checkbox"
+                              checked={considerGrain}
+                              onChange={(e) => setConsiderGrain(e.target.checked)}
+                            />
+                          </label>
+                        </div>
+
+                        <div>
+                          <span className="cso-option-label">Edge Trim ({unitOptions.find(u => u.value === sheets[0]?.dimension_unit)?.symbol || 'unit'})</span>
+                          <input
+                            className="auth-input"
+                            type="number"
+                            min={0}
+                            step="0.01"
+                            value={edgeTrim}
+                            onChange={(e) => setEdgeTrim(e.target.value)}
+                            placeholder="0"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Required Panels / Cut Sizes Card */}
+                  <div className="cso-card">
+                    <div className="cso-card__header">
+                      <h2 className="cso-card__title">
+                        Required Panels (Cut List)
+                        <span className="cso-card__badge">{cutSizes.length} item{cutSizes.length !== 1 ? 's' : ''}</span>
+                      </h2>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className="cso-tool-btn"
+                          onClick={handleAddNewRow}
+                          disabled={loadingCutSizes || isAddingNew}
+                        >
+                          <BsPlusLg /> Add Panel
+                        </button>
+                        <button
+                          type="button"
+                          className="cso-tool-btn"
+                          style={{ background: '#0f766e', borderColor: '#0f766e', color: '#fff' }}
+                          onClick={handleCalculate}
+                          disabled={loadingCutSizes || cutSizes.length === 0}
+                        >
+                          Calculate Layout
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="cso-card__body" style={{ padding: 0 }}>
+                      {loadingCutSizes && <p className="users-status" style={{ padding: '0.75rem' }}>Loading cut sizes...</p>}
+
+                      {(cutSizes.length > 0 || isAddingNew) ? (
+                        <div className="users-table-wrap" style={{ boxShadow: 'none', border: 'none', borderRadius: 0 }}>
+                          <table className="users-table">
+                            <thead>
+                              <tr>
+                                <th>Panel Name</th>
+                                <th>Length</th>
+                                <th>Width</th>
+                                <th>Qty</th>
+                                <th>Grain</th>
+                                <th>Actions</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {isAddingNew && (
+                                <tr style={{ backgroundColor: '#f0fdf4' }}>
+                                  <td>
+                                    <input
                                       className="auth-input"
                                       type="text"
                                       value={newCutSizeForm.name}
                                       onChange={(e) => setNewCutSizeForm({ ...newCutSizeForm, name: e.target.value })}
-                                      placeholder="Cut name"
-                                  />
-                                </td>
-                                <td>
-                                  <input
+                                      placeholder="Panel name"
+                                    />
+                                  </td>
+                                  <td>
+                                    <input
                                       className="auth-input"
                                       type="number"
                                       value={newCutSizeForm.length}
@@ -1372,10 +1876,10 @@ const CutSheetOptimiser = () => {
                                       placeholder="0"
                                       min={0}
                                       step="0.01"
-                                  />
-                                </td>
-                                <td>
-                                  <input
+                                    />
+                                  </td>
+                                  <td>
+                                    <input
                                       className="auth-input"
                                       type="number"
                                       value={newCutSizeForm.width}
@@ -1383,10 +1887,10 @@ const CutSheetOptimiser = () => {
                                       placeholder="0"
                                       min={0}
                                       step="0.01"
-                                  />
-                                </td>
-                                <td>
-                                  <input
+                                    />
+                                  </td>
+                                  <td>
+                                    <input
                                       className="auth-input"
                                       type="number"
                                       value={newCutSizeForm.quantity}
@@ -1394,158 +1898,195 @@ const CutSheetOptimiser = () => {
                                       placeholder="1"
                                       min={1}
                                       step="1"
-                                  />
-                                </td>
-                                <td style={{ whiteSpace: 'nowrap' }}>
-                                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'nowrap' }}>
-                                    <button
+                                    />
+                                  </td>
+                                  <td style={{ color: '#64748b', fontSize: '0.75rem' }}>
+                                    {considerGrain ? 'Locked' : 'Auto'}
+                                  </td>
+                                  <td style={{ whiteSpace: 'nowrap' }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'nowrap' }}>
+                                      <button
                                         type="button"
                                         className="users-action users-action--edit"
                                         onClick={handleSaveNewCutSize}
                                         disabled={savingCutSizeId === 'new'}
                                         title="Save"
                                         aria-label="Save"
-                                    >
-                                      {savingCutSizeId === 'new' ? 'Saving...' : <BsSave aria-hidden="true" />}
-                                    </button>
-                                    <button
+                                      >
+                                        {savingCutSizeId === 'new' ? 'Saving...' : <BsCheckLg aria-hidden="true" />}
+                                      </button>
+                                      <button
                                         type="button"
                                         className="users-action users-action--delete"
                                         onClick={() => setIsAddingNew(false)}
                                         disabled={savingCutSizeId === 'new'}
                                         title="Cancel"
                                         aria-label="Cancel"
-                                    >
-                                      <BsX aria-hidden="true" />
-                                    </button>
-                                  </div>
-                                </td>
-                              </tr>
-                          )}
+                                      >
+                                        <BsX aria-hidden="true" />
+                                      </button>
+                                    </div>
+                                  </td>
+                                </tr>
+                              )}
 
-                          {cutSizes.map((cutSize) => (
-                              <tr key={cutSize.id} style={editingCutSizeId === cutSize.id ? { backgroundColor: '#f0f0f0' } : {}}>
-                                <td>
-                                  {editingCutSizeId === cutSize.id ? (
-                                      <input
+                              {cutSizes.map((cutSize, idx) => {
+                                const swatchColor = calcResults?.colorMap?.[cutSize.id] || CUT_PALETTE[idx % CUT_PALETTE.length];
+                                const cutKey = String(cutSize.id);
+                                const allowRot = cutRotationMap[cutKey] !== undefined ? cutRotationMap[cutKey] : !considerGrain;
+                                return (
+                                  <tr
+                                    key={cutSize.id}
+                                    style={editingCutSizeId === cutSize.id ? { backgroundColor: '#f0f0f0' } : {}}
+                                    onMouseEnter={() => calcResults && setHighlightedCutKey(cutKey)}
+                                    onMouseLeave={() => calcResults && setHighlightedCutKey(null)}
+                                  >
+                                    <td>
+                                      {editingCutSizeId === cutSize.id ? (
+                                        <input
                                           className="auth-input"
                                           type="text"
                                           value={editCutSizeForm.name}
                                           onChange={(e) => setEditCutSizeForm({ ...editCutSizeForm, name: e.target.value })}
-                                      />
-                                  ) : (
-                                      cutSize.name
-                                  )}
-                                </td>
-                                <td>
-                                  {editingCutSizeId === cutSize.id ? (
-                                      <input
+                                        />
+                                      ) : (
+                                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                                          <span className="cso-color-dot" style={{ background: swatchColor }} />
+                                          <span style={{ fontWeight: 600 }}>{cutSize.name}</span>
+                                        </span>
+                                      )}
+                                    </td>
+                                    <td>
+                                      {editingCutSizeId === cutSize.id ? (
+                                        <input
                                           className="auth-input"
                                           type="number"
                                           value={editCutSizeForm.length}
                                           onChange={(e) => setEditCutSizeForm({ ...editCutSizeForm, length: e.target.value })}
                                           min={0}
                                           step="0.01"
-                                      />
-                                  ) : (
-                                      cutSize.length
-                                  )}
-                                </td>
-                                <td>
-                                  {editingCutSizeId === cutSize.id ? (
-                                      <input
+                                        />
+                                      ) : (
+                                        cutSize.length
+                                      )}
+                                    </td>
+                                    <td>
+                                      {editingCutSizeId === cutSize.id ? (
+                                        <input
                                           className="auth-input"
                                           type="number"
                                           value={editCutSizeForm.width}
                                           onChange={(e) => setEditCutSizeForm({ ...editCutSizeForm, width: e.target.value })}
                                           min={0}
                                           step="0.01"
-                                      />
-                                  ) : (
-                                      cutSize.width
-                                  )}
-                                </td>
-                                <td>
-                                  {editingCutSizeId === cutSize.id ? (
-                                      <input
+                                        />
+                                      ) : (
+                                        cutSize.width
+                                      )}
+                                    </td>
+                                    <td>
+                                      {editingCutSizeId === cutSize.id ? (
+                                        <input
                                           className="auth-input"
                                           type="number"
                                           value={editCutSizeForm.quantity}
                                           onChange={(e) => setEditCutSizeForm({ ...editCutSizeForm, quantity: e.target.value })}
                                           min={1}
                                           step="1"
-                                      />
-                                  ) : (
-                                      cutSize.quantity
-                                  )}
-                                </td>
-                                <td style={{ whiteSpace: 'nowrap' }}>
-                                  {editingCutSizeId === cutSize.id ? (
-                                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'nowrap' }}>
-                                        <button
+                                        />
+                                      ) : (
+                                        cutSize.quantity
+                                      )}
+                                    </td>
+                                    <td>
+                                      <button
+                                        type="button"
+                                        className={`cso-grain-btn ${!allowRot ? 'is-locked' : ''}`}
+                                        onClick={() => toggleCutRotation(cutSize.id)}
+                                        title={allowRot ? '90° rotation allowed (click to lock grain)' : 'Grain locked (click to allow rotation)'}
+                                      >
+                                        {allowRot ? <><BsArrowRepeat /> Auto</> : <><BsLockFill /> Fixed</>}
+                                      </button>
+                                    </td>
+                                    <td style={{ whiteSpace: 'nowrap' }}>
+                                      {editingCutSizeId === cutSize.id ? (
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'nowrap' }}>
+                                          <button
                                             type="button"
                                             className="modal-btn modal-btn--save"
                                             onClick={() => handleSaveEditCutSize(cutSize.id)}
                                             disabled={savingCutSizeId === cutSize.id}
-                                        >
-                                          {savingCutSizeId === cutSize.id ? 'Saving...' : <BsSave aria-hidden="true" />}
-                                        </button>
-                                        <button
+                                          >
+                                            {savingCutSizeId === cutSize.id ? 'Saving...' : <BsCheckLg aria-hidden="true" />}
+                                          </button>
+                                          <button
                                             type="button"
                                             className="modal-btn modal-btn--cancel"
                                             onClick={handleCancelEdit}
                                             disabled={savingCutSizeId === cutSize.id}
-                                        >
-                                          <BsX aria-hidden="true" />
-                                        </button>
-                                      </div>
-                                  ) : (
-                                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'nowrap' }}>
-                                        <button
+                                          >
+                                            <BsX aria-hidden="true" />
+                                          </button>
+                                        </div>
+                                      ) : (
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'nowrap' }}>
+                                          <button
                                             type="button"
                                             className="users-action users-action--edit"
                                             title="Edit"
                                             aria-label="Edit"
                                             onClick={() => handleEditCutSize(cutSize)}
-                                        >
-                                          <BsPencilSquare aria-hidden="true" />
-                                        </button>
-                                        <button
+                                          >
+                                            <BsPencilSquare aria-hidden="true" />
+                                          </button>
+                                          <button
                                             type="button"
                                             className="users-action users-action--delete"
                                             title="Delete"
                                             aria-label="Delete"
                                             onClick={() => handleDeleteCutSize(cutSize.id)}
-                                        >
-                                          <BsTrashFill aria-hidden="true" />
-                                        </button>
-                                      </div>
-                                  )}
-                                </td>
-                              </tr>
-                          ))}
-                          </tbody>
-                        </table>
-                      </div>
-                  ) : (
-                      !loadingCutSizes && cutOptimiserId && (
-                          <p className="users-status" style={{ marginBottom: 16 }}>No cut sizes added yet. Click "Add Cut Size" to add one.</p>
-                      )
-                  )}
-
-
+                                          >
+                                            <BsTrashFill aria-hidden="true" />
+                                          </button>
+                                        </div>
+                                      )}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      ) : (
+                        !loadingCutSizes && (
+                          <div style={{ padding: '1.25rem', textAlign: 'center', color: '#64748b' }}>
+                            No panels added yet. Click <b>+ Add Panel</b> above to add required cut sizes.
+                          </div>
+                        )
+                      )}
+                    </div>
+                  </div>
                 </div>
 
+                {/* RIGHT COLUMN: Visual Results & Analytics */}
                 <div>
                   {calcResults ? (
                     renderResultsSection()
                   ) : (
-                    <div className="users-status" style={{ marginTop: 42 }}>
-                      Enter sheet and cut size details, then click <b>Calculate</b> to view results.
+                    <div className="cso-empty-visual">
+                      <h3 style={{ margin: '0 0 0.4rem', color: '#0f172a' }}>Visual Cutting Layout</h3>
+                      <p style={{ margin: '0 0 0.75rem', fontSize: '0.9rem' }}>
+                        Set your <b>Stock Sheet</b> dimensions, add <b>Required Panels</b> on the left, and click <b>Calculate Layout</b> to view optimized cutting sheets, material yield, and interactive diagrams.
+                      </p>
+                      <div style={{ display: 'inline-flex', gap: '0.6rem', flexWrap: 'wrap', justifyContent: 'center', fontSize: '0.8rem', color: '#475569' }}>
+                        <span>• Sheet-by-sheet diagram</span>
+                        <span>• Grain / rotation lock</span>
+                        <span>• Kerf & edge trim</span>
+                        <span>• Yield & waste breakdown</span>
+                      </div>
                     </div>
                   )}
                 </div>
-
               </div>
 
               {success && <p className="users-status users-status--success">{success}</p>}

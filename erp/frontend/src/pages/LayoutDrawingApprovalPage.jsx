@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import PageLoader from "../components/PageLoader";
 
 import { listLayoutDrawingApprovals } from "../services/crudApi";
 
@@ -71,7 +72,7 @@ function LayoutDrawingApprovalPage() {
       </div>
 
       {error ? <p className="users-status users-status--error">{error}</p> : null}
-      {loading ? <p className="users-status">Loading approvals...</p> : null}
+      {loading ? <PageLoader label="Loading..." /> : null}
 
       {!loading ? (
         <div className="users-table-wrap" style={{ maxHeight: "60vh" }}>

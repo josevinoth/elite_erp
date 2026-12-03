@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
+import { BsClockHistory } from "react-icons/bs";
+import HistoryModal from "../components/HistoryModal";
+import PageLoader from "../components/PageLoader";
 import {
   createItemCosting,
   getItemCostingCostPreview,
@@ -38,6 +41,7 @@ function ItemCostingFormPage() {
   const [status, setStatus] = useState("");
   const [warning, setWarning] = useState("");
   const [isManualCost, setIsManualCost] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -318,11 +322,21 @@ function ItemCostingFormPage() {
     <section className="module-page crud-page">
       <div className="crud-page__header">
         <h1 className="module-page__title module-page__title--projects">{pageTitle}</h1>
+        {isEditMode ? (
+          <button
+            type="button"
+            className="users-action users-action--history"
+            style={{ width: "auto", padding: "0 0.7rem", gap: "0.35rem", fontSize: "0.82rem", fontWeight: 600 }}
+            onClick={() => setHistoryOpen(true)}
+            title="View Item Costing Change History"
+          >
+            <BsClockHistory aria-hidden="true" />
+            <span>History</span>
+          </button>
+        ) : null}
       </div>
 
-      {status ? <p className="users-status users-status--error">{status}</p> : null}
-      {warning ? <p className="users-status users-status--warning">{warning}</p> : null}
-      {loading ? <p className="users-status">Loading...</p> : null}
+      {loading ? <PageLoader label="Loading..." /> : null}
 
       {!loading ? (
         <form className="modal-form" onSubmit={handleSubmit} style={{ maxWidth: "100%" }}>
@@ -495,6 +509,7 @@ function ItemCostingFormPage() {
               id="cost_max"
               name="cost_max"
               type="number"
+              step="0.001"
               className="auth-input auth-input--readonly"
               value={form.cost_max}
               disabled
@@ -508,6 +523,7 @@ function ItemCostingFormPage() {
               id="cost_min"
               name="cost_min"
               type="number"
+              step="0.001"
               className="auth-input auth-input--readonly"
               value={form.cost_min}
               disabled
@@ -521,6 +537,8 @@ function ItemCostingFormPage() {
               id="cost"
               name="cost"
               type="number"
+              step="0.001"
+              min="0"
               className="auth-input"
               value={form.cost}
               onChange={handleChange}
@@ -534,6 +552,7 @@ function ItemCostingFormPage() {
               id="total_price"
               name="total_price"
               type="number"
+              step="0.001"
               className="auth-input auth-input--readonly"
               value={form.total_price}
               disabled
@@ -541,7 +560,9 @@ function ItemCostingFormPage() {
             />
           </div>
 
-          <div className="modal-form__actions" style={{ gridColumn: "1 / -1" }}>
+          <div className="modal-form__actions" style={{ gridColumn: "1 / -1", display: "flex", alignItems: "center", flexWrap: "wrap", gap: "0.75rem" }}>
+            {status ? <span className="users-status users-status--error" style={{ margin: 0, flex: "1 1 240px" }}>{status}</span> : null}
+            {warning ? <span className="users-status users-status--warning" style={{ margin: 0, flex: "1 1 240px" }}>{warning}</span> : null}
             <button
               type="button"
               className="modal-btn modal-btn--cancel"
@@ -556,6 +577,13 @@ function ItemCostingFormPage() {
           </div>
         </form>
       ) : null}
+      <HistoryModal
+        open={historyOpen}
+        modelName="ItemCostingInfo"
+        objectId={id}
+        recordLabel={`Item Costing #${id}`}
+        onClose={() => setHistoryOpen(false)}
+      />
     </section>
   );
 }

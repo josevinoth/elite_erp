@@ -121,6 +121,21 @@ export const homeNavItems = [
         to: "/items-to-order",
         icon: "itemsToOrder",
       },
+      {
+        label: "Stock Retrieval",
+        to: "/stock-retrieval",
+        icon: "stockRetrieval",
+      },
+      {
+        label: "Stock Acceptance",
+        to: "/stock-acceptance",
+        icon: "stockAcceptance",
+      },
+      {
+        label: "Stock Return",
+        to: "/stock-return",
+        icon: "stockReturn",
+      },
     ],
   },
   {
