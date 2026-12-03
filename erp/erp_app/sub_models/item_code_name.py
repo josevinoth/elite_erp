@@ -39,6 +39,8 @@ class ItemCodeName(models.Model):
         default="",
         choices=BUSINESS_CRITICALITY_CHOICES,
     )
+    selected_lce_estimate_id = models.IntegerField(null=True, blank=True)
+    active_lce_cost = models.DecimalField(max_digits=14, decimal_places=3, null=True, blank=True)
     updated_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,

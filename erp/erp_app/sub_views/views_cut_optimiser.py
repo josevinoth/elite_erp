@@ -145,6 +145,7 @@ def _serialize_record(record: Any):
         "project": record.project_id,
         "project_name": record.project.project_name,
         "project_id": record.project.project_id,
+        "customer_name": record.project.customer.name if getattr(record.project, "customer", None) else "",
         "revision": record.revision,
         "cut_optimiser_id": record.cut_optimiser_id,
         "updated_by": record.updated_by.username if record.updated_by else (str(record.updated_by_id) if record.updated_by_id else ""),
@@ -228,7 +229,7 @@ def list_cut_optimiser(request):
 
         return JsonResponse(_serialize_record(record), status=201)
 
-    rows = cast(Any, CutOptimiserRecord.objects.select_related("project", "updated_by", "dimension_unit").prefetch_related("cut_sizes"))
+    rows = cast(Any, CutOptimiserRecord.objects.select_related("project", "project__customer", "updated_by", "dimension_unit").prefetch_related("cut_sizes"))
 
     project_id = request.GET.get("project")
     if project_id not in (None, ""):

@@ -53,6 +53,7 @@ class ProjectCostingSummarySerializer(serializers.ModelSerializer):
     )
     quotation_number = SafeSourceCharField(source="quotation_number.quotation_number", read_only=True)
     project_code = SafeSourceCharField(source="project.project_id", read_only=True)
+    customer_name = SafeSourceCharField(source="project.customer.name", read_only=True)
     status_id = serializers.CharField(read_only=True)
     status_name = SafeSourceCharField(source="status.status_name", read_only=True)
     updated_by = serializers.StringRelatedField(read_only=True)
@@ -67,6 +68,7 @@ class ProjectCostingSummarySerializer(serializers.ModelSerializer):
             "project_id",
             "project_code",
             "project_name",
+            "customer_name",
             "quotation_status",
             "status",
             "status_id",

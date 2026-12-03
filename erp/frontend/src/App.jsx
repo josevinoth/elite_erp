@@ -1,7 +1,9 @@
 import {lazy, Suspense, useCallback, useEffect, useState} from "react";
 import {Navigate, Route, Routes, useNavigate} from "react-router-dom";
 import ProjectHeader from "./components/ProjectHeader";
+import Breadcrumbs from "./components/Breadcrumbs";
 import ErrorBoundary from "./components/ErrorBoundary";
+import PageLoader from "./components/PageLoader";
 import CdcTeamExpencePage from "./pages/CdcTeamExpencePage";
 import CutOptimiserListPage from "./pages/CutOptimiserListPage";
 import CostingPage from "./pages/CostingPage";
@@ -38,6 +40,8 @@ import TimesheetPage from "./pages/TimesheetPage";
 import UsersManagementPage from "./pages/UsersManagementPage";
 import VendorsListPage from "./pages/VendorsListPage";
 import VendorFormPage from "./pages/VendorFormPage";
+import CustomersPage from "./pages/CustomersPage";
+import ProjectTemplatesPage from "./pages/ProjectTemplatesPage";
 import {logoutUser} from "./services/authApi";
 import {listHeaderNotifications} from "./services/crudApi";
 import {clearSessionUser, getSessionUser} from "./services/sessionUser";
@@ -136,10 +140,11 @@ function App() {
                 messageAlerts={messageAlerts}
                 layoutDrawingAlerts={layoutDrawingAlerts}
             />
+            <Breadcrumbs isAuthenticated={Boolean(currentUser)} />
 
             <div className="app-content">
                 <ErrorBoundary>
-                    <Suspense fallback={<p className="users-status">Loading module...</p>}>
+                    <Suspense fallback={<PageLoader label="Loading..." />}>
                     <Routes>
                         <Route path="/" element={<Navigate to={homePath} replace/>}/>
                         <Route path="/login" element={<LoginPage onLoginSuccess={setCurrentUser}/>}/>
@@ -174,6 +179,8 @@ function App() {
                         <Route path="/vendors" element={secureRoute(<VendorsListPage/>)}/>
                         <Route path="/vendors/add" element={secureRoute(<VendorFormPage/>)}/>
                         <Route path="/vendors/edit/:id" element={secureRoute(<VendorFormPage/>)}/>
+                        <Route path="/customers" element={secureRoute(<CustomersPage/>)}/>
+                        <Route path="/project-templates" element={secureRoute(<ProjectTemplatesPage/>)}/>
                         <Route path="/stock-purchase" element={superAdminRoute(<StockPurchasePage/>)}/>
                         <Route path="/stock-purchase/add" element={superAdminRoute(<StockPurchaseAddPage/>)}/>
                         <Route path="/stock-purchase/record/:purchaseId"

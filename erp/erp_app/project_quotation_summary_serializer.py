@@ -27,6 +27,7 @@ class ProjectQuotationSummarySerializer(serializers.ModelSerializer):
     status = serializers.CharField(required=False, write_only=True)
     quotation_status_id = serializers.CharField(source="status_id", read_only=True)
     quotation_status_name = SafeSourceCharField(source="status.status_name", read_only=True)
+    customer_name = SafeSourceCharField(source="project.customer.name", read_only=True)
     revision_number = serializers.IntegerField(required=False, min_value=1, default=1)
     revision_code = serializers.CharField(read_only=True)
 
@@ -50,6 +51,7 @@ class ProjectQuotationSummarySerializer(serializers.ModelSerializer):
             "quotation_status_name",
             "project_id",
             "project_name",
+            "customer_name",
             "total_material_cost",
             "petrol_expenses",
             "transport_installation_team",

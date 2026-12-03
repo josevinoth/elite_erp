@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { BsBoxArrowUpRight, BsExclamationTriangleFill, BsPencilSquare, BsPlusCircleFill, BsTrashFill, BsXCircleFill } from "react-icons/bs";
+import { BsBoxArrowUpRight, BsClockHistory, BsExclamationTriangleFill, BsPencilSquare, BsPlusCircleFill, BsTrashFill, BsXCircleFill } from "react-icons/bs";
 import { Card, CardHeader, CardBody } from "../components/Card";
+import ConfirmPopupModal from "../components/ConfirmPopupModal";
+import HistoryModal from "../components/HistoryModal";
+import PageLoader from "../components/PageLoader";
 import StockPurchaseItemModal from "./StockPurchaseItemModal";
 import {
     checkStockPurchaseItemDelete,
@@ -418,6 +421,17 @@ function StockPurchaseAddPage() {
     const [statusOptions, setStatusOptions] = useState([]);
     const [showVendorModal, setShowVendorModal] = useState(false);
     const [showItemModal, setShowItemModal] = useState(false);
+    const [lceCostAlertModal, setLceCostAlertModal] = useState({
+        open: false,
+        updates: [],
+        pendingNavigateTo: "",
+    });
+    const [historyModal, setHistoryModal] = useState({
+        open: false,
+        modelName: "",
+        objectId: null,
+        recordLabel: "",
+    });
     const [itemToEdit, setItemToEdit] = useState(null);
     // Fetch status options
     useEffect(() => {
@@ -510,7 +524,7 @@ function StockPurchaseAddPage() {
                             item_code: item.item_code || "",
                             item_code_id: item.item_code_id ? String(item.item_code_id) : (item.item_master_id ? String(item.item_master_id) : ""),
                             item_type: item.item_type || "BUY",
-                            quantity: item.quantity || "0",
+                            quantity: item.purchase_qty || item.quantity || "0",
                             unit_price: item.unit_price || "0",
                             total_price: tp,
                             tax: tax,
@@ -842,6 +856,7 @@ function StockPurchaseAddPage() {
                 item_master_id: row.item_master_id || row.item_code_id || null,
                 item_type: row.item_type || "BUY",
                 quantity: row.quantity || "0",
+                purchase_qty: row.quantity || "0",
                 unit_price: row.unit_price || "0",
                 total_price: row.total_price || "0",
                 tax: row.tax || "0",
@@ -877,8 +892,18 @@ function StockPurchaseAddPage() {
             const savedSpNumber = savedSP?.purchase_number || "";
             if (savedSpNumber) setSpNumber(savedSpNumber);
 
-            if (!isEditMode && savedPurchaseId) {
-                navigate(`/stock-purchase/record/${savedPurchaseId}`, { replace: true });
+            const lceUpdates = Array.isArray(successData?.lce_cost_updates)
+                ? successData.lce_cost_updates
+                : [];
+            const nextRoute = !isEditMode && savedPurchaseId ? `/stock-purchase/record/${savedPurchaseId}` : "";
+            if (lceUpdates.length > 0) {
+                setLceCostAlertModal({
+                    open: true,
+                    updates: lceUpdates,
+                    pendingNavigateTo: nextRoute,
+                });
+            } else if (nextRoute) {
+                navigate(nextRoute, { replace: true });
             }
             setStatus("Items saved successfully.");
         } catch (error) {
@@ -1077,6 +1102,7 @@ function StockPurchaseAddPage() {
                 item_master_id: row.item_master_id || row.item_code_id || null,
                 item_type: row.item_type || "BUY",
                 quantity: row.quantity || "0",
+                purchase_qty: row.quantity || "0",
                 unit_price: row.unit_price || "0",
                 total_price: row.total_price || "0",
                 tax: row.tax || "0",
@@ -1156,13 +1182,25 @@ function StockPurchaseAddPage() {
 
             if (savedSpNumber) setSpNumber(savedSpNumber);
 
+            const lceUpdates = Array.isArray(successData?.lce_cost_updates)
+                ? successData.lce_cost_updates
+                : [];
+            const nextRoute = !isEditMode && savedPurchaseId ? `/stock-purchase/record/${savedPurchaseId}` : "";
+
             if (isEditMode) {
                 setStatus("Stock purchase and GRN updated successfully. PO status updated.");
             } else {
                 setStatus(`Stock purchase ${savedSpNumber || "saved"} successfully. GRN created and PO status updated.`);
-                if (savedPurchaseId) {
-                    navigate(`/stock-purchase/record/${savedPurchaseId}`, { replace: true });
-                }
+            }
+
+            if (lceUpdates.length > 0) {
+                setLceCostAlertModal({
+                    open: true,
+                    updates: lceUpdates,
+                    pendingNavigateTo: nextRoute,
+                });
+            } else if (nextRoute) {
+                navigate(nextRoute, { replace: true });
             }
         } catch (error) {
             setStatus(error?.message || "Save failed.");
@@ -1211,17 +1249,34 @@ function StockPurchaseAddPage() {
                 </h1>
             </div>
 
-            {loadingRecord ? <p className="users-status">Loading record...</p> : null}
+            {loadingRecord ? <PageLoader label="Loading..." /> : null}
 
             {!loadingRecord ? <form className="modal-form stock-purchase-add-form" onSubmit={handleSubmit}>
                 <div className="stock-purchase-add-form__row--full">
                     <Card className="purchase-details-card mb-3">
-                        <CardHeader>
+                        <CardHeader style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.75rem" }}>
                             <h3 style={{ margin: 0 }}>Purchase Details</h3>
+                            {(savedPurchaseDetailId || (isEditMode && purchaseId)) ? (
+                                <button
+                                    type="button"
+                                    className="users-action users-action--history"
+                                    style={{ width: "auto", padding: "0 0.65rem", gap: "0.35rem", fontSize: "0.8rem", fontWeight: 600 }}
+                                    onClick={() =>
+                                        setHistoryModal({
+                                            open: true,
+                                            modelName: "StockPurchaseVendorDetail",
+                                            objectId: savedPurchaseDetailId || purchaseId,
+                                            recordLabel: purchaseIdInput || invoiceNumber || `#${savedPurchaseDetailId || purchaseId}`,
+                                        })
+                                    }
+                                    title="View Purchase Details Change History"
+                                >
+                                    <BsClockHistory aria-hidden="true" />
+                                    <span>History</span>
+                                </button>
+                            ) : null}
                         </CardHeader>
                         <CardBody>
-                            {renderSectionAlert(purchaseStatus)}
-
                             <div className="modal-form__row stock-purchase-add-form__purchase-details-row">
                                 <div className="modal-form__row">
                                     <label className="modal-form__label" htmlFor="sp-po-id">
@@ -1374,7 +1429,12 @@ function StockPurchaseAddPage() {
                                 />
                             </div>
 
-                            <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: "0.6rem", marginTop: "1rem" }}>
+                            <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", flexWrap: "wrap", gap: "0.6rem", marginTop: "1rem" }}>
+                                {purchaseStatus ? (
+                                    <div style={{ flex: "1 1 260px" }}>
+                                        {renderSectionAlert(purchaseStatus)}
+                                    </div>
+                                ) : null}
                                 <button
                                     type="button"
                                     className="crud-add-btn"
@@ -1397,7 +1457,6 @@ function StockPurchaseAddPage() {
                 </div>
 
                 <div className="stock-purchase-add-form__row--full">
-                    {renderSectionAlert(status)}
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.5rem" }}>
                         <h3 style={{ margin: 0 }}>Purchase Items</h3>
                         <button
@@ -1412,18 +1471,18 @@ function StockPurchaseAddPage() {
                         </button>
                     </div>
                     <div className="users-table-wrap" style={{ overflowX: "scroll", WebkitOverflowScrolling: "touch" }}>
-                        <table className="users-table users-table--sp-items" style={{ minWidth: "100%" }}>
+                        <table className="users-table users-table--sp-purchase-items" style={{ minWidth: "100%", width: "100%" }}>
                             <thead>
                             <tr>
-                                <th style={{ width: "240px", whiteSpace: "normal", wordWrap: "break-word" }}>Item (Code _ Category _ Name)</th>
-                                <th style={{ width: "95px" }}>GRN No.</th>
-                                <th style={{ width: "85px" }}>UOM</th>
-                                {selectedPoId ? <th style={{ width: "100px", textAlign: "right" }}>Qty Ordered</th> : null}
-                                <th style={{ width: "115px", textAlign: "right" }}>Qty Received *</th>
-                                <th style={{ width: "125px", textAlign: "right" }}>Cost (Unit Price) *</th>
-                                <th style={{ width: "90px", textAlign: "right" }}>Tax (%)</th>
-                                <th style={{ width: "115px", textAlign: "right" }}>Total Price</th>
-                                <th style={{ width: "125px", textAlign: "right" }}>Total After Tax</th>
+                                <th style={{ minWidth: "320px", whiteSpace: "normal", wordWrap: "break-word" }}>Item (Code _ Category _ Name)</th>
+                                <th style={{ width: "85px", minWidth: "85px", padding: "0.5rem 0.4rem" }}>GRN No.</th>
+                                <th style={{ width: "65px", minWidth: "65px", padding: "0.5rem 0.4rem" }}>UOM</th>
+                                {selectedPoId ? <th style={{ width: "90px", minWidth: "90px", textAlign: "right", padding: "0.5rem 0.4rem" }}>Qty Ordered</th> : null}
+                                <th style={{ width: "110px", textAlign: "right" }}>Qty Received *</th>
+                                <th style={{ width: "120px", textAlign: "right" }}>Cost (Unit Price) *</th>
+                                <th style={{ width: "85px", textAlign: "right" }}>Tax (%)</th>
+                                <th style={{ width: "110px", textAlign: "right" }}>Total Price</th>
+                                <th style={{ width: "120px", textAlign: "right" }}>Total After Tax</th>
                                 <th style={{ width: "70px", textAlign: "center" }}>Action</th>
                             </tr>
                             </thead>
@@ -1436,29 +1495,29 @@ function StockPurchaseAddPage() {
 
                                 return (
                                     <tr key={row.rowId}>
-                                        <td style={{ maxWidth: "260px", whiteSpace: "normal", wordWrap: "break-word", overflowWrap: "break-word" }}>
-                                            <div style={{ fontWeight: 600, color: "#1e293b", fontSize: "0.88rem" }}>
+                                        <td style={{ minWidth: "320px", whiteSpace: "normal", wordWrap: "break-word", overflowWrap: "break-word" }}>
+                                            <div style={{ fontWeight: 600, color: "#1e293b", fontSize: "0.88rem", lineHeight: 1.35 }}>
                                                 {itemDisplayName || (isStubRow ? <span style={{ color: "#94a3b8", fontStyle: "italic" }}>Not set</span> : "—")}
                                             </div>
                                         </td>
-                                        <td style={{ width: "95px" }}>
+                                        <td style={{ width: "85px", minWidth: "85px", padding: "0.5rem 0.4rem" }}>
                                             {row.grn_number ? (
                                                 <span style={{ fontWeight: 600, color: "#0f766e" }}>{row.grn_number}</span>
                                             ) : (
                                                 <span style={{ color: "#94a3b8", fontStyle: "italic", fontSize: "0.8rem" }}>Auto</span>
                                             )}
                                         </td>
-                                        <td style={{ width: "85px" }}>
+                                        <td style={{ width: "65px", minWidth: "65px", padding: "0.5rem 0.4rem" }}>
                                             {uomDisplay}
                                         </td>
                                         {selectedPoId ? (
-                                            <td style={{ width: "100px", textAlign: "right" }}>
-                                                <span style={{ fontWeight: 700, color: "#2563eb", background: "#eff6ff", padding: "0.2rem 0.5rem", borderRadius: "4px" }}>
+                                            <td style={{ width: "90px", minWidth: "90px", textAlign: "right", padding: "0.5rem 0.4rem" }}>
+                                                <span style={{ fontWeight: 700, color: "#2563eb", background: "#eff6ff", padding: "0.2rem 0.45rem", borderRadius: "4px" }}>
                                                     {row.po_order_qty || "—"}
                                                 </span>
                                             </td>
                                         ) : null}
-                                        <td style={{ width: "115px", textAlign: "right" }}>
+                                        <td style={{ width: "110px", textAlign: "right" }}>
                                             <input
                                                 type="number"
                                                 min="0"
@@ -1471,7 +1530,7 @@ function StockPurchaseAddPage() {
                                                 required
                                             />
                                         </td>
-                                        <td style={{ width: "125px", textAlign: "right" }}>
+                                        <td style={{ width: "120px", textAlign: "right" }}>
                                             <input
                                                 type="number"
                                                 min="0"
@@ -1484,7 +1543,7 @@ function StockPurchaseAddPage() {
                                                 required
                                             />
                                         </td>
-                                        <td style={{ width: "90px", textAlign: "right" }}>
+                                        <td style={{ width: "85px", textAlign: "right" }}>
                                             <input
                                                 type="number"
                                                 min="0"
@@ -1497,14 +1556,33 @@ function StockPurchaseAddPage() {
                                                 placeholder="5"
                                             />
                                         </td>
-                                        <td style={{ width: "115px", textAlign: "right", fontWeight: 600, color: "#334155" }}>
+                                        <td style={{ width: "110px", textAlign: "right", fontWeight: 600, color: "#334155" }}>
                                             {row.total_price || "0.00"}
                                         </td>
-                                        <td style={{ width: "125px", textAlign: "right", fontWeight: 700, color: "#0f766e" }}>
+                                        <td style={{ width: "120px", textAlign: "right", fontWeight: 700, color: "#0f766e" }}>
                                             {row.total_after_tax || "0.00"}
                                         </td>
-                                        <td style={{ width: "70px", verticalAlign: "middle", textAlign: "center" }}>
-                                            <div style={{ display: "inline-flex", gap: "0.3rem", alignItems: "center", justifyContent: "center" }}>
+                                        <td style={{ width: "105px", verticalAlign: "middle", textAlign: "center" }}>
+                                            <div style={{ display: "inline-flex", gap: "0.3rem", alignItems: "center", justifyContent: "center", flexWrap: "nowrap" }}>
+                                                {row.id ? (
+                                                    <button
+                                                        type="button"
+                                                        className="users-action users-action--history"
+                                                        onClick={() =>
+                                                            setHistoryModal({
+                                                                open: true,
+                                                                modelName: "StockPurchaseItem",
+                                                                objectId: row.id,
+                                                                recordLabel: row.grn_number || row.item_code || `Item #${row.id}`,
+                                                            })
+                                                        }
+                                                        title="View Item Change History"
+                                                        aria-label="View Item Change History"
+                                                        style={{ display: "inline-flex", alignItems: "center", justifyContent: "center" }}
+                                                    >
+                                                        <BsClockHistory aria-hidden="true" />
+                                                    </button>
+                                                ) : null}
                                                 <button
                                                     type="button"
                                                     className="users-action users-action--edit"
@@ -1564,6 +1642,11 @@ function StockPurchaseAddPage() {
                             >
                                 {saving ? "Saving GRN..." : (isEditMode ? "Update Received Goods / GRN" : "Submit GRN & Update PO")}
                             </button>
+                            {status ? (
+                                <div style={{ flexBasis: "100%", marginTop: "0.5rem" }}>
+                                    {renderSectionAlert(status)}
+                                </div>
+                            ) : null}
                         </div>
                     </div>
                 </div>
@@ -1632,9 +1715,93 @@ function StockPurchaseAddPage() {
                 uomOptions={uomOptions}
                 existingItems={items}
             />
+
+            {/* LCE Cost Comparison & Auto-Update Notification Modal */}
+            <ConfirmPopupModal
+                open={lceCostAlertModal.open}
+                title="LCE Cost Updated from Purchase"
+                type="warning"
+                maxWidth="700px"
+                confirmLabel="OK"
+                cancelLabel={null}
+                onConfirm={() => {
+                    const nextTo = lceCostAlertModal.pendingNavigateTo;
+                    setLceCostAlertModal({ open: false, updates: [], pendingNavigateTo: "" });
+                    if (nextTo) {
+                        navigate(nextTo, { replace: true });
+                    }
+                }}
+                onCancel={() => {
+                    const nextTo = lceCostAlertModal.pendingNavigateTo;
+                    setLceCostAlertModal({ open: false, updates: [], pendingNavigateTo: "" });
+                    if (nextTo) {
+                        navigate(nextTo, { replace: true });
+                    }
+                }}
+            >
+                <div style={{ display: "flex", flexDirection: "column", gap: "0.85rem" }}>
+                    <p style={{ margin: 0, fontSize: "0.9rem", color: "#334155", lineHeight: 1.5 }}>
+                        The following purchased item(s) are linked in LCE and had an LCE Actual Cost lower than the maximum purchase unit cost. The LCE Actual Cost, LCE Cost, and any Work In Progress (WIP) Quotations / Costings have been updated:
+                    </p>
+                    <div style={{ display: "flex", flexDirection: "column", gap: "0.65rem", maxHeight: "320px", overflowY: "auto" }}>
+                        {(lceCostAlertModal.updates || []).map((upd, idx) => (
+                            <div
+                                key={`${upd.item_code}-${upd.lce_id}-${idx}`}
+                                style={{
+                                    padding: "0.75rem 0.9rem",
+                                    borderRadius: "8px",
+                                    border: "1px solid #fed7aa",
+                                    backgroundColor: "#fff7ed",
+                                    fontSize: "0.85rem",
+                                }}
+                            >
+                                <div style={{ fontWeight: 700, color: "#9a3412", marginBottom: "0.25rem" }}>
+                                    {upd.item_code} — {upd.item_name} ({upd.lce_code})
+                                </div>
+                                <div style={{ color: "#334155", marginBottom: "0.25rem" }}>
+                                    Actual Cost: <strong>{upd.old_actual_cost}</strong> &rarr;{" "}
+                                    <strong style={{ color: "#0f766e" }}>{upd.new_actual_cost}</strong>{" "}
+                                    <span style={{ color: "#64748b", fontSize: "0.8rem" }}>
+                                        (Max Purchase Cost: {upd.max_purchase_cost})
+                                    </span>
+                                </div>
+                                <div style={{ color: "#334155", marginBottom: "0.25rem" }}>
+                                    LCE Cost: <strong>{upd.old_lce_cost}</strong> &rarr;{" "}
+                                    <strong style={{ color: "#0f766e" }}>{upd.new_lce_cost}</strong>
+                                </div>
+                                {Array.isArray(upd.wip_projects) && upd.wip_projects.length > 0 ? (
+                                    <div style={{ fontSize: "0.8rem", color: "#64748b" }}>
+                                        <strong>Updated WIP Costing / Quotation:</strong>{" "}
+                                        {upd.wip_projects
+                                            .map((p) => `${p.project_code || p.reference} (${p.stage})`)
+                                            .join(", ")}
+                                    </div>
+                                ) : (
+                                    <div style={{ fontSize: "0.8rem", color: "#64748b" }}>
+                                        No active WIP Costing / Quotation found for this item.
+                                    </div>
+                                )}
+                            </div>
+                        ))}
+                    </div>
+                </div>
+            </ConfirmPopupModal>
+            <HistoryModal
+                open={historyModal.open}
+                modelName={historyModal.modelName}
+                objectId={historyModal.objectId}
+                recordLabel={historyModal.recordLabel}
+                onClose={() =>
+                    setHistoryModal({
+                        open: false,
+                        modelName: "",
+                        objectId: null,
+                        recordLabel: "",
+                    })
+                }
+            />
         </section>
     );
 }
 
 export default StockPurchaseAddPage;
-

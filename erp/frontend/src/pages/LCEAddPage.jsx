@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
+import Select from "react-select";
+import PageLoader from "../components/PageLoader";
 import {
   BsChevronDown,
   BsChevronRight,
@@ -105,21 +107,33 @@ const toNumber = (value) => {
 const toFixed = (value, digits = 2) =>
   String(Math.round((value + Number.EPSILON) * 10 ** digits) / 10 ** digits);
 
+const getRowActualCost = (item) =>
+  toNumber(item?.actual_cost) ||
+  toNumber(item?.max_cost) ||
+  toNumber(item?.min_cost);
+
+const getRowQuantity = (item) => {
+  const q = item?.quantity;
+  if (q === "" || q === null || q === undefined) return 1;
+  return toNumber(q);
+};
+
+const getRowTotalCost = (item) =>
+  getRowActualCost(item) * getRowQuantity(item);
+
 const calculateItemsTotalPrice = (items = []) =>
   toFixed(
-    items.reduce(
-      (sum, item) =>
-        sum +
-        (toNumber(item?.actual_cost) ||
-          toNumber(item?.max_cost) ||
-          toNumber(item?.min_cost)),
-      0
-    ),
+    items.reduce((sum, item) => sum + getRowTotalCost(item), 0),
     2
   );
 
-const applyItemsToForm = (values, items = [], settlements = []) =>
-  applyFormulas(values, settlements);
+const applyItemsToForm = (values, items = [], settlements = []) => {
+  const nextValues =
+    Array.isArray(items) && items.length > 0
+      ? { ...values, ex_works_material_cost: calculateItemsTotalPrice(items) }
+      : values;
+  return applyFormulas(nextValues, settlements);
+};
 
 const calculateLinkedItemsTotalPrice = calculateItemsTotalPrice;
 const applyLinkedItemsToForm = applyItemsToForm;
@@ -411,12 +425,51 @@ function LCEAddPage() {
     row: null,
   });
 
+  const [addItemModal, setAddItemModal] = useState({
+    open: false,
+    selectedItemId: "",
+    quantity: "1",
+    actualCost: "0",
+    error: "",
+  });
+
+  const [belowMaxCostModal, setBelowMaxCostModal] = useState({
+    open: false,
+    rows: [],
+  });
+
   const [balanceSettlements, setBalanceSettlements] = useState([emptySettlementRow(1)]);
   const [nextSettlementRowId, setNextSettlementRowId] = useState(2);
 
   // Accordion section states (default closed)
   const [paymentHistoryOpen, setPaymentHistoryOpen] = useState(false);
   const [itemsAccordionOpen, setItemsAccordionOpen] = useState(false);
+
+  // Column filters & sort for Linked Item Codes table
+  const [itemFilters, setItemFilters] = useState({
+    item_code: "",
+    min_cost: "",
+    max_cost: "",
+    actual_cost: "",
+    quantity: "",
+    total_cost: "",
+    lce_cost: "",
+  });
+  const [itemSort, setItemSort] = useState({
+    key: "",
+    direction: "asc",
+  });
+
+  const handleItemSort = (key) => {
+    setItemSort((prev) => ({
+      key,
+      direction: prev.key === key && prev.direction === "asc" ? "desc" : "asc",
+    }));
+  };
+
+  const handleItemFilterChange = (key, value) => {
+    setItemFilters((prev) => ({ ...prev, [key]: value }));
+  };
 
   useEffect(() => {
     let alive = true;
@@ -528,6 +581,8 @@ function LCEAddPage() {
             min_cost: String(it.min_cost ?? "0"),
             max_cost: String(it.max_cost ?? "0"),
             actual_cost: String(it.actual_cost ?? it.max_cost ?? "0"),
+            quantity: String(it.quantity ?? "1"),
+            total_cost: String(it.total_cost ?? toFixed(getRowTotalCost({ ...it, quantity: it.quantity ?? "1" }), 2)),
             lce_cost: String(it.lce_cost ?? "0"),
           }));
         } else if (estimate.item_code_id || estimate.item_code) {
@@ -541,6 +596,8 @@ function LCEAddPage() {
               min_cost: String(estimate.min_cost ?? "0"),
               max_cost: String(estimate.max_cost ?? "0"),
               actual_cost: String(estimate.actual_cost ?? estimate.max_cost ?? "0"),
+              quantity: String(estimate.quantity ?? "1"),
+              total_cost: String(estimate.total_cost ?? toFixed(getRowTotalCost({ ...estimate, quantity: estimate.quantity ?? "1" }), 2)),
               lce_cost: String(estimate.lce_cost ?? "0"),
             },
           ];
@@ -586,7 +643,7 @@ function LCEAddPage() {
   }, [lceId]);
 
   useEffect(() => {
-    if (!lceId) return;
+    if (!lceId && items.length === 0) return;
     setForm((prevForm) =>
       applyFormulas(
         applyItemsToForm(prevForm, items),
@@ -623,21 +680,115 @@ function LCEAddPage() {
   };
 
   const handleAddItemRow = () => {
+    setAddItemModal({
+      open: true,
+      selectedItemId: "",
+      quantity: "1",
+      actualCost: "0",
+      error: "",
+    });
+  };
+
+  const addItemSelectOptions = useMemo(
+    () =>
+      itemMasterOptions.map((o) => {
+        const isAlreadyInTable = items.some(
+          (it) =>
+            (it.item_code_id && String(it.item_code_id) === String(o.value)) ||
+            (it.item_code &&
+              o.item_code &&
+              it.item_code.trim().toUpperCase() === o.item_code.trim().toUpperCase())
+        );
+        const baseLabel = `${o.item_code || ""}${o.item_category ? ` _ ${o.item_category}` : ""}${o.item_name ? ` _ ${o.item_name}` : ""}`;
+        const statusTag = isAlreadyInTable ? " [Already added]" : "";
+        return {
+          ...o,
+          label: `${baseLabel}${statusTag}`,
+          isLinkedOther: false,
+          isAlreadyInTable,
+        };
+      }),
+    [itemMasterOptions, items]
+  );
+
+  const validateManualItemSelection = (selectedId) => {
+    if (!selectedId) return "Please select an item code.";
+    const master = itemMasterOptions.find(
+      (o) => String(o.value) === String(selectedId)
+    );
+    if (!master) return "Selected item code was not found.";
+
+    const isAlreadyInTable = items.some(
+      (it) =>
+        (it.item_code_id && String(it.item_code_id) === String(master.value)) ||
+        (it.item_code &&
+          master.item_code &&
+          it.item_code.trim().toUpperCase() === master.item_code.trim().toUpperCase())
+    );
+    if (isAlreadyInTable) {
+      return `Duplicate item "${master.item_code}" — this item code is already added in this LCE.`;
+    }
+
+    return "";
+  };
+
+  const handleConfirmAddItemRow = async () => {
+    const errMsg = validateManualItemSelection(addItemModal.selectedItemId);
+    if (errMsg) {
+      setAddItemModal((prev) => ({ ...prev, error: errMsg }));
+      return;
+    }
+
+    const master = itemMasterOptions.find(
+      (o) => String(o.value) === String(addItemModal.selectedItemId)
+    );
+    const qtyStr =
+      String(addItemModal.quantity ?? "").trim() === ""
+        ? "1"
+        : String(addItemModal.quantity);
+    const qtyVal = toNumber(qtyStr);
+    const actualVal = toNumber(addItemModal.actualCost);
+    const totalCostStr = toFixed(qtyVal * actualVal, 2);
+
+    let minCostStr = "0.00";
+    let maxCostStr = "0.00";
+    try {
+      const data = await getLceItemsCostDetails([master.value]);
+      const fetched =
+        Array.isArray(data?.items) && data.items.length ? data.items[0] : null;
+      if (fetched) {
+        minCostStr = String(fetched.min_cost ?? "0.00");
+        maxCostStr = String(fetched.max_cost ?? "0.00");
+      }
+    } catch {
+      // Fallback to 0.00 if purchase lookup fails
+    }
+
     setItems((prev) => [
       ...prev,
       {
         rowId: nextItemRowId,
-        item_code_id: "",
-        item_code: "",
-        item_name: "",
-        item_category: "",
-        min_cost: "0",
-        max_cost: "0",
-        actual_cost: "0",
-        lce_cost: "0",
+        item_code_id: master.value,
+        item_code: master.item_code,
+        item_name: master.item_name,
+        item_category: master.item_category || "",
+        min_cost: minCostStr,
+        max_cost: maxCostStr,
+        actual_cost: toFixed(actualVal, 2),
+        quantity: qtyStr,
+        total_cost: totalCostStr,
+        lce_cost: toFixed(actualVal * toNumber(form.cost_factor), 3),
       },
     ]);
     setNextItemRowId((prev) => prev + 1);
+    setItemsAccordionOpen(true);
+    setAddItemModal({
+      open: false,
+      selectedItemId: "",
+      quantity: "1",
+      actualCost: "0",
+      error: "",
+    });
   };
 
   const handleRequestDeleteItem = async (rowItem) => {
@@ -729,11 +880,13 @@ function LCEAddPage() {
         const newActual = shouldUpdateActual ? newMin : row.actual_cost;
         const costVal =
           toNumber(newActual) || toNumber(newMin) || toNumber(row.max_cost);
+        const qtyVal = getRowQuantity(row);
         return {
           ...row,
           min_cost: newMin,
           actual_cost: newActual,
-          lce_cost: toFixed(costVal * toNumber(form.cost_factor), 2),
+          total_cost: toFixed(costVal * qtyVal, 2),
+          lce_cost: toFixed(costVal * toNumber(form.cost_factor), 3),
         };
       })
     );
@@ -751,11 +904,13 @@ function LCEAddPage() {
         const newActual = shouldUpdateActual ? newMax : row.actual_cost;
         const costVal =
           toNumber(newActual) || toNumber(newMax) || toNumber(row.min_cost);
+        const qtyVal = getRowQuantity(row);
         return {
           ...row,
           max_cost: newMax,
           actual_cost: newActual,
-          lce_cost: toFixed(costVal * toNumber(form.cost_factor), 2),
+          total_cost: toFixed(costVal * qtyVal, 2),
+          lce_cost: toFixed(costVal * toNumber(form.cost_factor), 3),
         };
       })
     );
@@ -767,10 +922,27 @@ function LCEAddPage() {
         if (row.rowId !== rowId) return row;
         const costVal =
           toNumber(value) || toNumber(row.max_cost) || toNumber(row.min_cost);
+        const qtyVal = getRowQuantity(row);
         return {
           ...row,
           actual_cost: value,
-          lce_cost: toFixed(costVal * toNumber(form.cost_factor), 2),
+          total_cost: toFixed(costVal * qtyVal, 2),
+          lce_cost: toFixed(costVal * toNumber(form.cost_factor), 3),
+        };
+      })
+    );
+  };
+
+  const handleQuantityChange = (rowId, value) => {
+    setItems((prev) =>
+      prev.map((row) => {
+        if (row.rowId !== rowId) return row;
+        const costVal = getRowActualCost(row);
+        const qtyVal = value === "" ? 0 : toNumber(value);
+        return {
+          ...row,
+          quantity: value,
+          total_cost: toFixed(costVal * qtyVal, 2),
         };
       })
     );
@@ -793,6 +965,8 @@ function LCEAddPage() {
                 min_cost: "0",
                 max_cost: "0",
                 actual_cost: "0",
+                quantity: "1",
+                total_cost: "0",
                 lce_cost: "0",
               }
             : row
@@ -823,7 +997,9 @@ function LCEAddPage() {
                 min_cost: minCost,
                 max_cost: maxCost,
                 actual_cost: actualCost,
-                lce_cost: toFixed(costVal * toNumber(form.cost_factor), 2),
+                quantity: row.quantity || "1",
+                total_cost: toFixed(costVal * getRowQuantity({ quantity: row.quantity || "1" }), 2),
+                lce_cost: toFixed(costVal * toNumber(form.cost_factor), 3),
               }
             : row
         )
@@ -842,6 +1018,8 @@ function LCEAddPage() {
                 min_cost: "0",
                 max_cost: "0",
                 actual_cost: "0",
+                quantity: row.quantity || "1",
+                total_cost: "0",
                 lce_cost: "0",
               }
             : row
@@ -934,7 +1112,9 @@ function LCEAddPage() {
           min_cost: minCost,
           max_cost: maxCost,
           actual_cost: actualCost,
-          lce_cost: toFixed(toNumber(actualCost) * toNumber(form.cost_factor), 2),
+          quantity: "1",
+          total_cost: toFixed(toNumber(actualCost) * 1, 2),
+          lce_cost: toFixed(toNumber(actualCost) * toNumber(form.cost_factor), 3),
         });
       });
 
@@ -956,6 +1136,96 @@ function LCEAddPage() {
     );
     return selected?.currencyCode || "EUR";
   }, [currencyOptions, form.foreign_currency_id]);
+
+  const filteredAndSortedItems = useMemo(() => {
+    const costFactor = toNumber(form.cost_factor);
+    const enriched = items.map((row) => {
+      const master = itemMasterOptions.find(
+        (o) =>
+          (row.item_code_id && String(o.value) === String(row.item_code_id)) ||
+          (row.item_code && o.item_code === row.item_code)
+      );
+      const itemName = row.item_name || master?.item_name || "";
+      const itemCategory = row.item_category || master?.item_category || "";
+      const itemCode = row.item_code || master?.item_code || "";
+      const concatenatedItemCode = itemCode
+        ? `${itemCode}${itemName ? ` - ${itemName}` : ""}${itemCategory ? ` (${itemCategory})` : ""}`
+        : (itemName || "—");
+      const actualVal = getRowActualCost(row);
+      const qtyVal = getRowQuantity(row);
+      const totalCostVal = actualVal * qtyVal;
+      const lceCostVal = actualVal * costFactor;
+
+      return {
+        row,
+        master,
+        itemName,
+        itemCategory,
+        itemCode,
+        concatenatedItemCode,
+        minStr: String(row.min_cost || "0"),
+        maxStr: String(row.max_cost || "0"),
+        actualStr: String(row.actual_cost ?? "0"),
+        qtyStr: String(row.quantity ?? "1"),
+        totalCostStr: toFixed(totalCostVal, 2),
+        lceCostStr: toFixed(lceCostVal, 2),
+        minNum: toNumber(row.min_cost),
+        maxNum: toNumber(row.max_cost),
+        actualNum: actualVal,
+        qtyNum: qtyVal,
+        totalCostNum: totalCostVal,
+        lceCostNum: lceCostVal,
+      };
+    });
+
+    const filtered = enriched.filter((entry) => {
+      const fCode = itemFilters.item_code.trim().toLowerCase();
+      if (fCode && !entry.concatenatedItemCode.toLowerCase().includes(fCode)) return false;
+
+      const fMin = itemFilters.min_cost.trim().toLowerCase();
+      if (fMin && !entry.minStr.toLowerCase().includes(fMin)) return false;
+
+      const fMax = itemFilters.max_cost.trim().toLowerCase();
+      if (fMax && !entry.maxStr.toLowerCase().includes(fMax)) return false;
+
+      const fActual = itemFilters.actual_cost.trim().toLowerCase();
+      if (fActual && !entry.actualStr.toLowerCase().includes(fActual)) return false;
+
+      const fQty = itemFilters.quantity.trim().toLowerCase();
+      if (fQty && !entry.qtyStr.toLowerCase().includes(fQty)) return false;
+
+      const fTotal = itemFilters.total_cost.trim().toLowerCase();
+      if (fTotal && !entry.totalCostStr.toLowerCase().includes(fTotal)) return false;
+
+      const fLce = itemFilters.lce_cost.trim().toLowerCase();
+      if (fLce && !entry.lceCostStr.toLowerCase().includes(fLce)) return false;
+
+      return true;
+    });
+
+    if (!itemSort.key) return filtered;
+
+    const dir = itemSort.direction === "desc" ? -1 : 1;
+    const numericKeyMap = {
+      min_cost: "minNum",
+      max_cost: "maxNum",
+      actual_cost: "actualNum",
+      quantity: "qtyNum",
+      total_cost: "totalCostNum",
+      lce_cost: "lceCostNum",
+    };
+
+    return [...filtered].sort((a, b) => {
+      if (itemSort.key === "item_code") {
+        return a.concatenatedItemCode.localeCompare(b.concatenatedItemCode) * dir;
+      }
+      const numField = numericKeyMap[itemSort.key];
+      if (numField) {
+        return (a[numField] - b[numField]) * dir;
+      }
+      return 0;
+    });
+  }, [items, itemMasterOptions, form.cost_factor, itemFilters, itemSort]);
 
   const withForeignCurrencyLabel = (key, label) => {
     if (FOREIGN_CURRENCY_KEYS.has(key)) {
@@ -1021,7 +1291,25 @@ function LCEAddPage() {
     [balanceSettlements, form.foreign_currency_id]
   );
 
-  const handleSave = async () => {
+  const handleSave = async (skipBelowMaxCheck = false, itemsOverride = null, formOverride = null) => {
+    const activeItems = Array.isArray(itemsOverride) ? itemsOverride : items;
+    const activeForm = formOverride || form;
+
+    if (skipBelowMaxCheck !== true) {
+      const belowMaxRows = activeItems
+        .filter((r) => (r.item_code_id || r.item_code) && toNumber(r.max_cost) > 0 && toNumber(r.actual_cost) < toNumber(r.max_cost))
+        .map((r) => ({
+          item_code: r.item_code,
+          item_name: r.item_name,
+          actual_cost: String(r.actual_cost ?? "0"),
+          max_cost: String(r.max_cost ?? "0"),
+        }));
+      if (belowMaxRows.length > 0) {
+        setBelowMaxCostModal({ open: true, rows: belowMaxRows });
+        return;
+      }
+    }
+
     setSaving(true);
     setStatus("");
 
@@ -1034,17 +1322,18 @@ function LCEAddPage() {
       )
       .map((row) => ({
         settlement_date: String(row.settlement_date || "").trim() || new Date().toISOString().slice(0, 10),
-        foreign_currency_id: String(row.foreign_currency_id || form.foreign_currency_id || "").trim(),
+        foreign_currency_id: String(row.foreign_currency_id || activeForm.foreign_currency_id || "").trim(),
         payment_amount: row.payment_amount,
         factor: row.factor,
         amount: String(toNumber(row.payment_amount) * toNumber(row.factor)),
       }));
 
-    const itemsPayload = items
+    const itemsPayload = activeItems
       .filter((r) => r.item_code_id || r.item_code)
       .map((r) => {
         const costVal =
           toNumber(r.actual_cost) || toNumber(r.max_cost) || toNumber(r.min_cost);
+        const qtyVal = getRowQuantity(r);
         return {
           item_code_id: r.item_code_id,
           item_code: r.item_code,
@@ -1053,14 +1342,16 @@ function LCEAddPage() {
           min_cost: r.min_cost,
           max_cost: r.max_cost,
           actual_cost: r.actual_cost,
-          lce_cost: toFixed(costVal * toNumber(form.cost_factor), 2),
+          quantity: String(qtyVal),
+          total_cost: toFixed(costVal * qtyVal, 2),
+          lce_cost: toFixed(costVal * toNumber(activeForm.cost_factor), 2),
         };
       });
 
     try {
       const payload = {
         ...Object.fromEntries(
-          EDITABLE_FIELDS.map(([key]) => [key, form[key]])
+          EDITABLE_FIELDS.map(([key]) => [key, activeForm[key]])
         ),
         other_charges_1_type: form.other_charges_1_type || "",
         other_charges_2_type: form.other_charges_2_type || "",
@@ -1099,6 +1390,8 @@ function LCEAddPage() {
           min_cost: String(it.min_cost ?? "0"),
           max_cost: String(it.max_cost ?? "0"),
           actual_cost: String(it.actual_cost ?? it.max_cost ?? "0"),
+          quantity: String(it.quantity ?? "1"),
+          total_cost: String(it.total_cost ?? toFixed(getRowTotalCost({ ...it, quantity: it.quantity ?? "1" }), 2)),
           lce_cost: String(it.lce_cost ?? toFixed(toNumber(it.actual_cost) * toNumber(form.cost_factor), 2)),
         }));
       } else if (estimate.item_code_id || estimate.item_code) {
@@ -1112,6 +1405,8 @@ function LCEAddPage() {
             min_cost: String(estimate.min_cost ?? "0"),
             max_cost: String(estimate.max_cost ?? "0"),
             actual_cost: String(estimate.actual_cost ?? estimate.max_cost ?? "0"),
+            quantity: String(estimate.quantity ?? "1"),
+            total_cost: String(estimate.total_cost ?? toFixed(getRowTotalCost({ ...estimate, quantity: estimate.quantity ?? "1" }), 2)),
             lce_cost: String(estimate.lce_cost ?? toFixed(toNumber(estimate.actual_cost) * toNumber(form.cost_factor), 2)),
           },
         ];
@@ -1157,21 +1452,8 @@ function LCEAddPage() {
 
   return (
     <section className="lce-page-container">
-      {status ? (
-        <p
-          className={`users-status ${
-            status.includes("successfully")
-              ? "users-status--success"
-              : "users-status--error"
-          }`}
-          style={{ maxWidth: "580px", width: "100%", margin: "0 auto 1rem" }}
-        >
-          {status}
-        </p>
-      ) : null}
-
       {loading ? (
-        <p className="users-status">Loading LCE details...</p>
+        <PageLoader label="Loading..." />
       ) : (
         <form
           onSubmit={(e) => {
@@ -1180,6 +1462,498 @@ function LCEAddPage() {
           }}
           style={{ width: "100%", display: "flex", flexDirection: "column", alignItems: "center" }}
         >
+        {/* ========== ACCORDION 2: Linked Item Codes & Purchase Cost History (Default Closed) ========== */}
+        <Card className="lce-card lce-card--items mb-3 lce-accordion-card">
+          <CardHeader
+            className="lce-accordion-header"
+            onClick={() => setItemsAccordionOpen((prev) => !prev)}
+          >
+            <div className="lce-accordion-title">
+              <span className="lce-accordion-icon">
+                {itemsAccordionOpen ? <BsChevronDown /> : <BsChevronRight />}
+              </span>
+              <h3>Linked Item Codes & Purchase Cost History</h3>
+              {items.length > 0 && (
+                <span className="vendor-card__badge" style={{ fontSize: "0.75rem", padding: "0.15rem 0.5rem" }}>
+                  {items.length} item{items.length === 1 ? "" : "s"}
+                </span>
+              )}
+            </div>
+            <div onClick={(e) => e.stopPropagation()}>
+              <button
+                type="button"
+                className="crud-add-btn"
+                onClick={() => {
+                  setItemsAccordionOpen(true);
+                  handleAddItemRow();
+                }}
+              >
+                + Add Item Row
+              </button>
+            </div>
+          </CardHeader>
+          {itemsAccordionOpen && (
+            <CardBody>
+              {/* Items Table */}
+              <div className="card-table-wrap">
+                {items.length === 0 ? (
+                  <p
+                    className="users-status"
+                    style={{
+                      textAlign: "center",
+                      padding: "1rem",
+                      color: "#64748b",
+                    }}
+                  >
+                    No item codes linked yet. Use the selector above to add items.
+                  </p>
+                ) : (
+                  <table className="users-table">
+                    <thead>
+                      <tr>
+                        <th
+                          className="users-table__sticky-head"
+                          style={{
+                            width: "260px",
+                            minWidth: "220px",
+                            maxWidth: "280px",
+                            left: 0,
+                            zIndex: 25,
+                          }}
+                        >
+                          <button
+                            type="button"
+                            className="users-table__sort-btn"
+                            onClick={() => handleItemSort("item_code")}
+                            style={{ justifyContent: "space-between", width: "100%" }}
+                          >
+                            <span>Item Code</span>
+                            <span className="users-table__sort-icon">
+                              {itemSort.key === "item_code" ? (itemSort.direction === "asc" ? "▲" : "▼") : "↕"}
+                            </span>
+                          </button>
+                        </th>
+                        <th className="users-table__sticky-head" style={{ minWidth: "95px" }}>
+                          <button
+                            type="button"
+                            className="users-table__sort-btn"
+                            onClick={() => handleItemSort("min_cost")}
+                            style={{ justifyContent: "space-between", width: "100%" }}
+                          >
+                            <span>Min Cost</span>
+                            <span className="users-table__sort-icon">
+                              {itemSort.key === "min_cost" ? (itemSort.direction === "asc" ? "▲" : "▼") : "↕"}
+                            </span>
+                          </button>
+                        </th>
+                        <th className="users-table__sticky-head" style={{ minWidth: "95px" }}>
+                          <button
+                            type="button"
+                            className="users-table__sort-btn"
+                            onClick={() => handleItemSort("max_cost")}
+                            style={{ justifyContent: "space-between", width: "100%" }}
+                          >
+                            <span>Max Cost</span>
+                            <span className="users-table__sort-icon">
+                              {itemSort.key === "max_cost" ? (itemSort.direction === "asc" ? "▲" : "▼") : "↕"}
+                            </span>
+                          </button>
+                        </th>
+                        <th className="users-table__sticky-head" style={{ minWidth: "110px" }}>
+                          <button
+                            type="button"
+                            className="users-table__sort-btn"
+                            onClick={() => handleItemSort("actual_cost")}
+                            style={{ justifyContent: "space-between", width: "100%" }}
+                          >
+                            <span>Actual Cost</span>
+                            <span className="users-table__sort-icon">
+                              {itemSort.key === "actual_cost" ? (itemSort.direction === "asc" ? "▲" : "▼") : "↕"}
+                            </span>
+                          </button>
+                        </th>
+                        <th className="users-table__sticky-head" style={{ minWidth: "95px" }}>
+                          <button
+                            type="button"
+                            className="users-table__sort-btn"
+                            onClick={() => handleItemSort("quantity")}
+                            style={{ justifyContent: "space-between", width: "100%" }}
+                          >
+                            <span>Quantity</span>
+                            <span className="users-table__sort-icon">
+                              {itemSort.key === "quantity" ? (itemSort.direction === "asc" ? "▲" : "▼") : "↕"}
+                            </span>
+                          </button>
+                        </th>
+                        <th className="users-table__sticky-head" style={{ minWidth: "110px" }}>
+                          <button
+                            type="button"
+                            className="users-table__sort-btn"
+                            onClick={() => handleItemSort("total_cost")}
+                            style={{ justifyContent: "space-between", width: "100%" }}
+                          >
+                            <span>Total Cost</span>
+                            <span className="users-table__sort-icon">
+                              {itemSort.key === "total_cost" ? (itemSort.direction === "asc" ? "▲" : "▼") : "↕"}
+                            </span>
+                          </button>
+                        </th>
+                        <th className="users-table__sticky-head" style={{ minWidth: "120px" }}>
+                          <button
+                            type="button"
+                            className="users-table__sort-btn"
+                            onClick={() => handleItemSort("lce_cost")}
+                            style={{ justifyContent: "space-between", width: "100%" }}
+                          >
+                            <span style={{ display: "inline-flex", alignItems: "center", gap: "0.35rem" }}>
+                              <span>LCE Cost</span>
+                              <span
+                                title="Product of Actual Cost and Cost Factor"
+                                onClick={(e) => e.stopPropagation()}
+                                style={{
+                                  cursor: "pointer",
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  color: "#94a3b8",
+                                  transition: "color 0.15s ease",
+                                }}
+                                onMouseEnter={(e) => (e.currentTarget.style.color = "#38bdf8")}
+                                onMouseLeave={(e) => (e.currentTarget.style.color = "#94a3b8")}
+                              >
+                                <BsInfoCircle size={13} aria-hidden="true" />
+                              </span>
+                            </span>
+                            <span className="users-table__sort-icon">
+                              {itemSort.key === "lce_cost" ? (itemSort.direction === "asc" ? "▲" : "▼") : "↕"}
+                            </span>
+                          </button>
+                        </th>
+                        <th className="users-table__sticky-head" style={{ minWidth: "120px", textAlign: "center" }}>
+                          Actions
+                        </th>
+                      </tr>
+                      <tr>
+                        <th
+                          className="users-table__sticky-filter"
+                          style={{
+                            width: "260px",
+                            minWidth: "220px",
+                            maxWidth: "280px",
+                            left: 0,
+                            zIndex: 24,
+                          }}
+                        >
+                          <input
+                            type="text"
+                            className="users-table__filter-input"
+                            placeholder="Filter"
+                            value={itemFilters.item_code}
+                            onChange={(e) => handleItemFilterChange("item_code", e.target.value)}
+                          />
+                        </th>
+                        <th className="users-table__sticky-filter">
+                          <input
+                            type="text"
+                            className="users-table__filter-input"
+                            placeholder="Filter"
+                            value={itemFilters.min_cost}
+                            onChange={(e) => handleItemFilterChange("min_cost", e.target.value)}
+                          />
+                        </th>
+                        <th className="users-table__sticky-filter">
+                          <input
+                            type="text"
+                            className="users-table__filter-input"
+                            placeholder="Filter"
+                            value={itemFilters.max_cost}
+                            onChange={(e) => handleItemFilterChange("max_cost", e.target.value)}
+                          />
+                        </th>
+                        <th className="users-table__sticky-filter">
+                          <input
+                            type="text"
+                            className="users-table__filter-input"
+                            placeholder="Filter"
+                            value={itemFilters.actual_cost}
+                            onChange={(e) => handleItemFilterChange("actual_cost", e.target.value)}
+                          />
+                        </th>
+                        <th className="users-table__sticky-filter">
+                          <input
+                            type="text"
+                            className="users-table__filter-input"
+                            placeholder="Filter"
+                            value={itemFilters.quantity}
+                            onChange={(e) => handleItemFilterChange("quantity", e.target.value)}
+                          />
+                        </th>
+                        <th className="users-table__sticky-filter">
+                          <input
+                            type="text"
+                            className="users-table__filter-input"
+                            placeholder="Filter"
+                            value={itemFilters.total_cost}
+                            onChange={(e) => handleItemFilterChange("total_cost", e.target.value)}
+                          />
+                        </th>
+                        <th className="users-table__sticky-filter">
+                          <input
+                            type="text"
+                            className="users-table__filter-input"
+                            placeholder="Filter"
+                            value={itemFilters.lce_cost}
+                            onChange={(e) => handleItemFilterChange("lce_cost", e.target.value)}
+                          />
+                        </th>
+                        <th className="users-table__sticky-filter" />
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredAndSortedItems.length === 0 ? (
+                        <tr>
+                          <td colSpan={8} style={{ textAlign: "center", padding: "1.25rem", color: "#64748b" }}>
+                            No matching items found.{" "}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setItemFilters({
+                                  item_code: "",
+                                  min_cost: "",
+                                  max_cost: "",
+                                  actual_cost: "",
+                                  quantity: "",
+                                  total_cost: "",
+                                  lce_cost: "",
+                                })
+                              }
+                              style={{
+                                background: "none",
+                                border: "none",
+                                color: "#2563eb",
+                                textDecoration: "underline",
+                                cursor: "pointer",
+                                fontWeight: 600,
+                              }}
+                            >
+                              Clear Filters
+                            </button>
+                          </td>
+                        </tr>
+                      ) : (
+                        filteredAndSortedItems.map(({ row, master, itemName, itemCategory, itemCode, concatenatedItemCode }) => (
+                          <tr key={row.rowId}>
+                            <td
+                              style={{
+                                width: "260px",
+                                minWidth: "220px",
+                                maxWidth: "280px",
+                                whiteSpace: "normal",
+                                position: "sticky",
+                                left: 0,
+                                zIndex: 5,
+                                backgroundColor: "#ffffff",
+                                boxShadow: "2px 0 6px -2px rgba(15, 23, 42, 0.08)",
+                              }}
+                            >
+                              <span
+                                style={{
+                                  fontWeight: 600,
+                                  color: "#1e293b",
+                                  fontSize: "0.84rem",
+                                  lineHeight: 1.35,
+                                  display: "-webkit-box",
+                                  WebkitLineClamp: 2,
+                                  WebkitBoxOrient: "vertical",
+                                  overflow: "hidden",
+                                  whiteSpace: "normal",
+                                  wordBreak: "break-word",
+                                }}
+                                title={concatenatedItemCode}
+                              >
+                                {concatenatedItemCode}
+                              </span>
+                            </td>
+                          <td>
+                            <input
+                              type="number"
+                              step="any"
+                              className="form-control"
+                              value={row.min_cost || "0"}
+                              readOnly
+                              disabled
+                              title="Min Cost (read-only)"
+                            />
+                          </td>
+                          <td>
+                            <input
+                              type="number"
+                              step="any"
+                              className="form-control"
+                              value={row.max_cost || "0"}
+                              readOnly
+                              disabled
+                              title="Max Cost (read-only)"
+                            />
+                          </td>
+                          <td>
+                            <input
+                              type="number"
+                              step="any"
+                              className="form-control"
+                              value={row.actual_cost}
+                              onChange={(e) =>
+                                handleActualCostChange(row.rowId, e.target.value)
+                              }
+                              style={
+                                toNumber(row.max_cost) > 0 && toNumber(row.actual_cost) < toNumber(row.max_cost)
+                                  ? { borderColor: "#d97706", backgroundColor: "#fffbeb" }
+                                  : undefined
+                              }
+                              title={
+                                toNumber(row.max_cost) > 0 && toNumber(row.actual_cost) < toNumber(row.max_cost)
+                                  ? `Warning: Actual Cost is below Max Purchase Cost (${row.max_cost})`
+                                  : "Actual Cost (editable)"
+                              }
+                            />
+                            {toNumber(row.max_cost) > 0 && toNumber(row.actual_cost) < toNumber(row.max_cost) ? (
+                              <div style={{ fontSize: "0.7rem", color: "#b45309", fontWeight: 600, marginTop: "2px", whiteSpace: "nowrap" }}>
+                                Below Max ({row.max_cost})
+                              </div>
+                            ) : null}
+                          </td>
+                          <td>
+                            <input
+                              type="number"
+                              step="any"
+                              min="0"
+                              className="form-control"
+                              value={row.quantity ?? "1"}
+                              onChange={(e) =>
+                                handleQuantityChange(row.rowId, e.target.value)
+                              }
+                              title="Quantity (editable)"
+                            />
+                          </td>
+                          <td>
+                            <input
+                              type="number"
+                              className="form-control"
+                              value={toFixed(getRowTotalCost(row), 2)}
+                              readOnly
+                              disabled
+                              style={{ fontWeight: 600 }}
+                              title="Product of Quantity and Actual Cost"
+                            />
+                          </td>
+                          <td>
+                            <input
+                              type="number"
+                              className="form-control"
+                              value={toFixed(
+                                (toNumber(row.actual_cost) ||
+                                  toNumber(row.max_cost) ||
+                                  toNumber(row.min_cost)) *
+                                  toNumber(form.cost_factor),
+                                2
+                              )}
+                              readOnly
+                              disabled
+                              style={{ fontWeight: 600, color: "#0f766e" }}
+                              title="Product of Actual Cost and Cost Factor"
+                            />
+                          </td>
+                          <td>
+                            <div className="users-actions" style={{ justifyContent: "center" }}>
+                              <button
+                                type="button"
+                                className="users-action"
+                                style={{ background: "#1e3a5f", color: "#93c5fd" }}
+                                onClick={() =>
+                                  setHistoryModalItem({
+                                    itemCode: itemCode || row.item_code,
+                                    itemName: itemName || row.item_name,
+                                    itemCategory: itemCategory || row.item_category,
+                                  })
+                                }
+                                disabled={!row.item_code}
+                                title="View Purchase History"
+                                aria-label="View Purchase History"
+                              >
+                                <BsEyeFill aria-hidden="true" size={15} />
+                              </button>
+                              <button
+                                type="button"
+                                className="users-action users-action--delete"
+                                onClick={() =>
+                                  handleRequestDeleteItem({
+                                    ...row,
+                                    item_code: itemCode,
+                                    item_name: itemName,
+                                    item_category: itemCategory,
+                                    item_code_id: row.item_code_id || master?.value || "",
+                                  })
+                                }
+                                title="Remove item"
+                                aria-label="Remove item"
+                              >
+                                <BsTrashFill aria-hidden="true" size={14} />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+              {items.length > 0 && (
+                <div
+                  style={{
+                    marginTop: "0.75rem",
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    flexWrap: "wrap",
+                    gap: "0.5rem",
+                    fontSize: "0.85rem",
+                    color: "#475569",
+                    padding: "0.35rem 0.65rem",
+                    backgroundColor: "#f8fafc",
+                    borderRadius: "4px",
+                    border: "1px solid #e2e8f0",
+                  }}
+                >
+                  <span>
+                    Total Linked Items: <strong>{items.length}</strong>
+                  </span>
+                  <span>
+                    Sum Total Cost (Ex Works):{" "}
+                    <strong>
+                      {calculateItemsTotalPrice(items)} {selectedForeignCurrencyCode}
+                    </strong>
+                  </span>
+                  <span>
+                    Sum LCE Cost:{" "}
+                    <strong style={{ color: "#0f766e" }}>
+                      {toFixed(
+                        items.reduce(
+                          (sum, it) =>
+                            sum +
+                            toNumber(it.actual_cost) * toNumber(form.cost_factor),
+                          0
+                        ),
+                        2
+                      )}{" "}
+                      OMR
+                    </strong>
+                  </span>
+                </div>
+              )}
+            </CardBody>
+          )}
+        </Card>
+
           {/* ========= CARD 1: Add/Edit LCE ========= */}
           <Card className="lce-card mb-3">
             <CardHeader>
@@ -1441,7 +2215,7 @@ function LCEAddPage() {
                     <div className="lce-input">
                       <input
                         type="number"
-                        step="any"
+                        step="0.001"
                         className="form-control"
                         value={form["bank_muscat_charge_advance_payment"]}
                         onChange={(e) => handleChange("bank_muscat_charge_advance_payment", e.target.value)}
@@ -1455,7 +2229,7 @@ function LCEAddPage() {
                     <div className="lce-input">
                       <input
                         type="number"
-                        step="any"
+                        step="0.001"
                         className="form-control"
                         value={form["bank_muscat_charge_balance_payment"]}
                         onChange={(e) => handleChange("bank_muscat_charge_balance_payment", e.target.value)}
@@ -1469,7 +2243,7 @@ function LCEAddPage() {
                     <div className="lce-input">
                       <input
                         type="number"
-                        step="any"
+                        step="0.001"
                         className="form-control lce-input--red"
                         value={form["freight_charge"]}
                         onChange={(e) => handleChange("freight_charge", e.target.value)}
@@ -1483,7 +2257,7 @@ function LCEAddPage() {
                     <div className="lce-input">
                       <input
                         type="number"
-                        step="any"
+                        step="0.001"
                         className="form-control lce-input--red"
                         value={form["customs_duty_omr"]}
                         onChange={(e) => handleChange("customs_duty_omr", e.target.value)}
@@ -1497,7 +2271,7 @@ function LCEAddPage() {
                     <div className="lce-input">
                       <input
                         type="number"
-                        step="any"
+                        step="0.001"
                         className="form-control"
                         value={form["oman_customs_boe_charge_omr"]}
                         onChange={(e) => handleChange("oman_customs_boe_charge_omr", e.target.value)}
@@ -1511,7 +2285,7 @@ function LCEAddPage() {
                     <div className="lce-input">
                       <input
                         type="number"
-                        step="any"
+                        step="0.001"
                         className="form-control lce-input--green"
                         value={form["rop_customs_inspection_charge"]}
                         onChange={(e) => handleChange("rop_customs_inspection_charge", e.target.value)}
@@ -1525,7 +2299,7 @@ function LCEAddPage() {
                     <div className="lce-input">
                       <input
                         type="number"
-                        step="any"
+                        step="0.001"
                         className="form-control"
                         value={form["unloading_charge_muscat_stores_1"]}
                         onChange={(e) => handleChange("unloading_charge_muscat_stores_1", e.target.value)}
@@ -1539,7 +2313,7 @@ function LCEAddPage() {
                     <div className="lce-input">
                       <input
                         type="number"
-                        step="any"
+                        step="0.001"
                         className="form-control"
                         value={form["unloading_charge_muscat_stores_2"]}
                         onChange={(e) => handleChange("unloading_charge_muscat_stores_2", e.target.value)}
@@ -1553,7 +2327,7 @@ function LCEAddPage() {
                     <div className="lce-input">
                       <input
                         type="number"
-                        step="any"
+                        step="0.001"
                         className="form-control"
                         value={form["loading_charge_muscat_stores_delivery"]}
                         onChange={(e) => handleChange("loading_charge_muscat_stores_delivery", e.target.value)}
@@ -1725,479 +2499,8 @@ function LCEAddPage() {
           )}
         </Card>
 
-        {/* ========== ACCORDION 2: Linked Item Codes & Purchase Cost History (Default Closed) ========== */}
-        <Card className="lce-card mb-3 lce-accordion-card">
-          <CardHeader
-            className="lce-accordion-header"
-            onClick={() => setItemsAccordionOpen((prev) => !prev)}
-          >
-            <div className="lce-accordion-title">
-              <span className="lce-accordion-icon">
-                {itemsAccordionOpen ? <BsChevronDown /> : <BsChevronRight />}
-              </span>
-              <h3>Linked Item Codes & Purchase Cost History</h3>
-              {items.length > 0 && (
-                <span className="vendor-card__badge" style={{ fontSize: "0.75rem", padding: "0.15rem 0.5rem" }}>
-                  {items.length} item{items.length === 1 ? "" : "s"}
-                </span>
-              )}
-            </div>
-            <div onClick={(e) => e.stopPropagation()}>
-              <button
-                type="button"
-                className="crud-add-btn"
-                onClick={() => {
-                  setItemsAccordionOpen(true);
-                  handleAddItemRow();
-                }}
-              >
-                + Add Item Row
-              </button>
-            </div>
-          </CardHeader>
-          {itemsAccordionOpen && (
-            <CardBody>
-              {/* Multi-item selector bar */}
-              <div className="mb-3">
-                <label
-                  className="col-form-label"
-                  style={{
-                    fontWeight: 600,
-                    display: "block",
-                    marginBottom: "0.25rem",
-                  }}
-                >
-                  Select Item Code(s)
-                </label>
-                <div className="d-flex gap-2 align-items-center">
-                  <div style={{ flex: 1, position: "relative" }}>
-                    <details
-                      className="costing-selector-details"
-                      style={{ width: "100%" }}
-                    >
-                      <summary
-                        className="form-control"
-                        style={{
-                          cursor: "pointer",
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "space-between",
-                        }}
-                      >
-                        <span
-                          style={{
-                            overflow: "hidden",
-                            textOverflow: "ellipsis",
-                            whiteSpace: "nowrap",
-                          }}
-                        >
-                          {selectedItemCodesLabel}
-                        </span>
-                        <span>▼</span>
-                      </summary>
-                      <div
-                        className="costing-selector-menu"
-                        style={{
-                          width: "100%",
-                          zIndex: 100,
-                          maxHeight: "300px",
-                          overflowY: "auto",
-                        }}
-                      >
-                        <div
-                          className="costing-inline-actions costing-inline-actions--compact"
-                          style={{ padding: "0.5rem" }}
-                        >
-                          <input
-                            type="text"
-                            className="form-control"
-                            placeholder="Search item code or name..."
-                            value={itemSearchText}
-                            onChange={(e) => setItemSearchText(e.target.value)}
-                            onClick={(e) => e.stopPropagation()}
-                            style={{ marginBottom: "0.5rem", fontSize: "0.85rem" }}
-                          />
-                          <div className="d-flex gap-2">
-                            <button
-                              type="button"
-                              className="crud-add-btn"
-                              onClick={() =>
-                                setSelectedItemCodeKeys(
-                                  itemMasterOptions
-                                    .filter((o) => {
-                                      if (
-                                        itemSearchText &&
-                                        !o.label.toLowerCase().includes(itemSearchText.toLowerCase())
-                                      ) {
-                                        return false;
-                                      }
-                                      const isLinkedOther = Boolean(
-                                        o.linked_lce_id && String(o.linked_lce_id) !== String(lceId || "")
-                                      );
-                                      const isAlreadyInTable = items.some(
-                                        (it) =>
-                                          (it.item_code_id && String(it.item_code_id) === String(o.value)) ||
-                                          (it.item_code && it.item_code === o.item_code)
-                                      );
-                                      return !isLinkedOther && !isAlreadyInTable;
-                                    })
-                                    .map((o) => o.value)
-                                )
-                              }
-                            >
-                              Select All Filtered
-                            </button>
-                            <button
-                              type="button"
-                              className="crud-add-btn crud-add-btn--neutral"
-                              onClick={() => setSelectedItemCodeKeys([])}
-                            >
-                              Clear
-                            </button>
-                          </div>
-                        </div>
-                        {itemMasterOptions
-                          .filter(
-                            (o) =>
-                              !itemSearchText ||
-                              o.label
-                                .toLowerCase()
-                                .includes(itemSearchText.toLowerCase())
-                          )
-                          .map((o) => {
-                            const isLinkedOther = Boolean(
-                              o.linked_lce_id && String(o.linked_lce_id) !== String(lceId || "")
-                            );
-                            const isAlreadyInTable = items.some(
-                              (it) =>
-                                (it.item_code_id && String(it.item_code_id) === String(o.value)) ||
-                                (it.item_code && it.item_code === o.item_code)
-                            );
-                            const isDisabled = isLinkedOther || isAlreadyInTable;
-
-                            return (
-                              <label
-                                key={o.value}
-                                className="costing-selector-option"
-                                style={{
-                                  display: "flex",
-                                  alignItems: "center",
-                                  justifyContent: "space-between",
-                                  gap: "0.5rem",
-                                  padding: "0.4rem 0.6rem",
-                                  cursor: isDisabled ? "not-allowed" : "pointer",
-                                  backgroundColor: isLinkedOther
-                                    ? "#fef2f2"
-                                    : isAlreadyInTable
-                                    ? "#f8fafc"
-                                    : undefined,
-                                  opacity: isDisabled ? 0.72 : 1,
-                                }}
-                                title={
-                                  isLinkedOther
-                                    ? `Already linked to LCE #${o.linked_lce_id}. An item code can only be linked to one LCE.`
-                                    : isAlreadyInTable
-                                    ? "Already added to this LCE table."
-                                    : ""
-                                }
-                              >
-                                <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", flex: 1, minWidth: 0 }}>
-                                  <input
-                                    type="checkbox"
-                                    checked={selectedItemCodeKeys.includes(o.value)}
-                                    disabled={isDisabled}
-                                    onChange={() => !isDisabled && toggleItemCodeKey(o.value)}
-                                  />
-                                  <span
-                                    style={{
-                                      fontSize: "0.85rem",
-                                      color: isLinkedOther ? "#991b1b" : "#1e293b",
-                                    }}
-                                  >
-                                    {o.label}
-                                  </span>
-                                </div>
-                                {isLinkedOther ? (
-                                  <span
-                                    style={{
-                                      fontSize: "0.72rem",
-                                      fontWeight: 600,
-                                      color: "#b91c1c",
-                                      backgroundColor: "#fee2e2",
-                                      border: "1px solid #fecaca",
-                                      padding: "0.1rem 0.45rem",
-                                      borderRadius: "4px",
-                                      whiteSpace: "nowrap",
-                                    }}
-                                  >
-                                    Linked in LCE #{o.linked_lce_id}
-                                  </span>
-                                ) : isAlreadyInTable ? (
-                                  <span
-                                    style={{
-                                      fontSize: "0.72rem",
-                                      fontWeight: 600,
-                                      color: "#047857",
-                                      backgroundColor: "#d1fae5",
-                                      border: "1px solid #a7f3d0",
-                                      padding: "0.1rem 0.45rem",
-                                      borderRadius: "4px",
-                                      whiteSpace: "nowrap",
-                                    }}
-                                  >
-                                    Added
-                                  </span>
-                                ) : null}
-                              </label>
-                            );
-                          })}
-                      </div>
-                    </details>
-                  </div>
-                  <button
-                    type="button"
-                    className="crud-add-btn"
-                    onClick={handleAddMultiSelectedItems}
-                    disabled={!selectedItemCodeKeys.length}
-                    style={{ height: "36px", whiteSpace: "nowrap" }}
-                  >
-                    Add Selected Items
-                  </button>
-                </div>
-                <small
-                  className="costing-inline-note"
-                  style={{
-                    display: "block",
-                    marginTop: "0.35rem",
-                    color: "#64748b",
-                    fontSize: "0.8rem",
-                  }}
-                >
-                  <strong style={{ color: "#0f172a" }}>Policy:</strong> One item code can be linked to <strong>one LCE only</strong> (items already linked to another LCE cannot be selected). One item code may be linked across multiple LCAs.
-                  Select multiple item codes. Auto-fetches min &amp; max cost from purchases.
-                </small>
-              </div>
-
-              {/* Items Table */}
-              <div className="card-table-wrap">
-                {items.length === 0 ? (
-                  <p
-                    className="users-status"
-                    style={{
-                      textAlign: "center",
-                      padding: "1rem",
-                      color: "#64748b",
-                    }}
-                  >
-                    No item codes linked yet. Use the selector above to add items.
-                  </p>
-                ) : (
-                  <table className="users-table">
-                    <thead>
-                      <tr>
-                        <th style={{ minWidth: "220px" }}>Item Code</th>
-                        <th style={{ minWidth: "100px" }}>Min Cost</th>
-                        <th style={{ minWidth: "100px" }}>Max Cost</th>
-                        <th style={{ minWidth: "120px" }}>Actual Cost</th>
-                        <th style={{ minWidth: "130px" }}>
-                          <span style={{ display: "inline-flex", alignItems: "center", gap: "0.35rem" }}>
-                            <span>LCE Cost</span>
-                            <span
-                              title="Product of Actual Cost and Cost Factor"
-                              style={{
-                                cursor: "pointer",
-                                display: "inline-flex",
-                                alignItems: "center",
-                                color: "#94a3b8",
-                                transition: "color 0.15s ease",
-                              }}
-                              onMouseEnter={(e) => (e.currentTarget.style.color = "#38bdf8")}
-                              onMouseLeave={(e) => (e.currentTarget.style.color = "#94a3b8")}
-                            >
-                              <BsInfoCircle size={13} aria-hidden="true" />
-                            </span>
-                          </span>
-                        </th>
-                        <th style={{ minWidth: "140px" }}>Actions</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {items.map((row) => {
-                        const master = itemMasterOptions.find(
-                          (o) =>
-                            (row.item_code_id && String(o.value) === String(row.item_code_id)) ||
-                            (row.item_code && o.item_code === row.item_code)
-                        );
-                        const itemName = row.item_name || master?.item_name || "";
-                        const itemCategory = row.item_category || master?.item_category || "";
-                        const itemCode = row.item_code || master?.item_code || "";
-                        const concatenatedItemCode = itemCode
-                          ? `${itemCode}${itemName ? ` - ${itemName}` : ""}${itemCategory ? ` (${itemCategory})` : ""}`
-                          : (itemName || "—");
-
-                        return (
-                          <tr key={row.rowId}>
-                            <td>
-                              <span
-                                style={{
-                                  fontWeight: 600,
-                                  color: "#1e293b",
-                                  fontSize: "0.875rem",
-                                  display: "inline-block",
-                                  padding: "0.25rem 0",
-                                }}
-                                title={concatenatedItemCode}
-                              >
-                                {concatenatedItemCode}
-                              </span>
-                            </td>
-                          <td>
-                            <input
-                              type="number"
-                              step="any"
-                              className="form-control"
-                              value={row.min_cost || "0"}
-                              onChange={(e) =>
-                                handleMinCostChange(row.rowId, e.target.value)
-                              }
-                              title="Min Cost (editable)"
-                            />
-                          </td>
-                          <td>
-                            <input
-                              type="number"
-                              step="any"
-                              className="form-control"
-                              value={row.max_cost || "0"}
-                              onChange={(e) =>
-                                handleMaxCostChange(row.rowId, e.target.value)
-                              }
-                              title="Max Cost (editable)"
-                            />
-                          </td>
-                          <td>
-                            <input
-                              type="number"
-                              step="any"
-                              className="form-control"
-                              value={row.actual_cost}
-                              onChange={(e) =>
-                                handleActualCostChange(row.rowId, e.target.value)
-                              }
-                              title="Actual Cost (editable)"
-                            />
-                          </td>
-                          <td>
-                            <input
-                              type="number"
-                              className="form-control"
-                              value={toFixed(
-                                (toNumber(row.actual_cost) ||
-                                  toNumber(row.max_cost) ||
-                                  toNumber(row.min_cost)) *
-                                  toNumber(form.cost_factor),
-                                2
-                              )}
-                              readOnly
-                              disabled
-                              style={{ fontWeight: 600, color: "#0f766e" }}
-                              title="Product of Actual Cost and Cost Factor"
-                            />
-                          </td>
-                          <td>
-                            <div className="users-actions" style={{ justifyContent: "center" }}>
-                              <button
-                                type="button"
-                                className="users-action"
-                                style={{ background: "#1e3a5f", color: "#93c5fd" }}
-                                onClick={() =>
-                                  setHistoryModalItem({
-                                    itemCode: itemCode || row.item_code,
-                                    itemName: itemName || row.item_name,
-                                    itemCategory: itemCategory || row.item_category,
-                                  })
-                                }
-                                disabled={!row.item_code}
-                                title="View Purchase History"
-                                aria-label="View Purchase History"
-                              >
-                                <BsEyeFill aria-hidden="true" size={15} />
-                              </button>
-                              <button
-                                type="button"
-                                className="users-action users-action--delete"
-                                onClick={() =>
-                                  handleRequestDeleteItem({
-                                    ...row,
-                                    item_code: itemCode,
-                                    item_name: itemName,
-                                    item_category: itemCategory,
-                                    item_code_id: row.item_code_id || master?.value || "",
-                                  })
-                                }
-                                title="Remove item"
-                                aria-label="Remove item"
-                              >
-                                <BsTrashFill aria-hidden="true" size={14} />
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                    </tbody>
-                  </table>
-                )}
-              </div>
-              {items.length > 0 && (
-                <div
-                  style={{
-                    marginTop: "0.75rem",
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    flexWrap: "wrap",
-                    gap: "0.5rem",
-                    fontSize: "0.85rem",
-                    color: "#475569",
-                    padding: "0.35rem 0.65rem",
-                    backgroundColor: "#f8fafc",
-                    borderRadius: "4px",
-                    border: "1px solid #e2e8f0",
-                  }}
-                >
-                  <span>
-                    Total Linked Items: <strong>{items.length}</strong>
-                  </span>
-                  <span>
-                    Sum Actual Cost (Ex Works):{" "}
-                    <strong>
-                      {calculateItemsTotalPrice(items)} {selectedForeignCurrencyCode}
-                    </strong>
-                  </span>
-                  <span>
-                    Sum LCE Cost:{" "}
-                    <strong style={{ color: "#0f766e" }}>
-                      {toFixed(
-                        items.reduce(
-                          (sum, it) =>
-                            sum +
-                            toNumber(it.actual_cost) * toNumber(form.cost_factor),
-                          0
-                        ),
-                        2
-                      )}{" "}
-                      OMR
-                    </strong>
-                  </span>
-                </div>
-              )}
-            </CardBody>
-          )}
-        </Card>
-
         {/* ========== Bottom Page Actions ========== */}
-        <div className="lce-page-actions">
+        <div className="lce-page-actions" style={{ alignItems: "center", flexWrap: "wrap", gap: "0.75rem" }}>
           <button
             type="submit"
             className="crud-add-btn"
@@ -2213,6 +2516,18 @@ function LCEAddPage() {
           >
             Cancel
           </button>
+          {status ? (
+            <span
+              className={`users-status ${
+                status.includes("success")
+                  ? "users-status--success"
+                  : "users-status--error"
+              }`}
+              style={{ margin: 0, flex: "1 1 260px" }}
+            >
+              {status}
+            </span>
+          ) : null}
         </div>
       </form>
     )}
@@ -2518,6 +2833,260 @@ function LCEAddPage() {
           </div>
         </ConfirmPopupModal>
       )}
+
+      {/* Manual Add Item Row Popup */}
+      <ConfirmPopupModal
+        open={addItemModal.open}
+        title="Add Item Row"
+        type="info"
+        maxWidth="620px"
+        confirmLabel="Add Item"
+        cancelLabel="Cancel"
+        confirmDisabled={!addItemModal.selectedItemId || Boolean(addItemModal.error)}
+        onConfirm={handleConfirmAddItemRow}
+        onCancel={() =>
+          setAddItemModal({
+            open: false,
+            selectedItemId: "",
+            quantity: "1",
+            actualCost: "0",
+            error: "",
+          })
+        }
+      >
+        <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
+          {addItemModal.error ? (
+            <AlertMessage type="danger" message={addItemModal.error} />
+          ) : null}
+
+          <div>
+            <label
+              htmlFor="lce-add-item-select"
+              style={{
+                display: "block",
+                fontWeight: 600,
+                fontSize: "0.86rem",
+                marginBottom: "0.35rem",
+                color: "#334155",
+              }}
+            >
+              Item Code _ Item Category _ Item Name *
+            </label>
+            <Select
+              inputId="lce-add-item-select"
+              isSearchable
+              isClearable
+              options={addItemSelectOptions}
+              placeholder="Search and select item code _ category _ name..."
+              value={
+                addItemSelectOptions.find(
+                  (o) => String(o.value) === String(addItemModal.selectedItemId)
+                ) || null
+              }
+              isOptionDisabled={(opt) => opt.isLinkedOther || opt.isAlreadyInTable}
+              onChange={(opt) => {
+                const nextId = opt ? String(opt.value) : "";
+                const errMsg = nextId ? validateManualItemSelection(nextId) : "";
+                setAddItemModal((prev) => ({
+                  ...prev,
+                  selectedItemId: nextId,
+                  error: errMsg,
+                }));
+              }}
+              menuPortalTarget={typeof document !== "undefined" ? document.body : null}
+              menuPosition="fixed"
+              styles={{
+                control: (base, state) => ({
+                  ...base,
+                  minHeight: 40,
+                  borderColor: state.isFocused ? "#3b82f6" : "#cbd5e1",
+                  boxShadow: state.isFocused ? "0 0 0 2px rgba(59,130,246,0.2)" : "none",
+                }),
+                menuPortal: (base) => ({ ...base, zIndex: 9999 }),
+                option: (base, state) => ({
+                  ...base,
+                  color: state.isDisabled ? "#94a3b8" : state.isSelected ? "#ffffff" : "#1e293b",
+                  fontSize: "0.85rem",
+                  cursor: state.isDisabled ? "not-allowed" : "pointer",
+                }),
+              }}
+            />
+          </div>
+
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
+              gap: "0.75rem",
+            }}
+          >
+            <div>
+              <label
+                htmlFor="lce-add-item-qty"
+                style={{
+                  display: "block",
+                  fontWeight: 600,
+                  fontSize: "0.84rem",
+                  marginBottom: "0.3rem",
+                  color: "#334155",
+                }}
+              >
+                Quantity *
+              </label>
+              <input
+                id="lce-add-item-qty"
+                type="number"
+                step="any"
+                min="0"
+                className="form-control"
+                value={addItemModal.quantity}
+                onChange={(e) =>
+                  setAddItemModal((prev) => ({ ...prev, quantity: e.target.value }))
+                }
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="lce-add-item-actual-cost"
+                style={{
+                  display: "block",
+                  fontWeight: 600,
+                  fontSize: "0.84rem",
+                  marginBottom: "0.3rem",
+                  color: "#334155",
+                }}
+              >
+                Actual Cost ({selectedForeignCurrencyCode}) *
+              </label>
+              <input
+                id="lce-add-item-actual-cost"
+                type="number"
+                step="any"
+                min="0"
+                className="form-control"
+                value={addItemModal.actualCost}
+                onChange={(e) =>
+                  setAddItemModal((prev) => ({ ...prev, actualCost: e.target.value }))
+                }
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="lce-add-item-total-cost"
+                style={{
+                  display: "block",
+                  fontWeight: 600,
+                  fontSize: "0.84rem",
+                  marginBottom: "0.3rem",
+                  color: "#334155",
+                }}
+              >
+                Total Cost ({selectedForeignCurrencyCode})
+              </label>
+              <input
+                id="lce-add-item-total-cost"
+                type="number"
+                className="form-control"
+                value={toFixed(
+                  toNumber(addItemModal.quantity === "" ? "1" : addItemModal.quantity) *
+                    toNumber(addItemModal.actualCost),
+                  2
+                )}
+                readOnly
+                disabled
+                style={{ fontWeight: 700, color: "#0f766e" }}
+              />
+            </div>
+          </div>
+
+          <div
+            style={{
+              fontSize: "0.8rem",
+              color: "#64748b",
+              backgroundColor: "#f8fafc",
+              border: "1px solid #e2e8f0",
+              padding: "0.5rem 0.75rem",
+              borderRadius: "6px",
+            }}
+          >
+            Min Cost and Max Cost will be set to <strong>0.00</strong> for manually added items.
+          </div>
+        </div>
+      </ConfirmPopupModal>
+
+      {/* Alert Modal when Actual Cost is below Max Purchase Cost */}
+      <ConfirmPopupModal
+        open={belowMaxCostModal.open}
+        title="Actual Cost Below Max Purchase Cost"
+        type="warning"
+        maxWidth="680px"
+        confirmLabel="Proceed & Save Anyway"
+        cancelLabel="Go Back & Adjust"
+        extraActions={
+          <button
+            type="button"
+            className="modal-btn"
+            style={{ background: "#0f766e", color: "#ffffff" }}
+            onClick={() => {
+              const updatedItems = items.map((r) => {
+                if (
+                  (r.item_code_id || r.item_code) &&
+                  toNumber(r.max_cost) > 0 &&
+                  toNumber(r.actual_cost) < toNumber(r.max_cost)
+                ) {
+                  const maxVal = toNumber(r.max_cost);
+                  const qtyVal = getRowQuantity(r);
+                  return {
+                    ...r,
+                    actual_cost: toFixed(maxVal, 2),
+                    total_cost: toFixed(maxVal * qtyVal, 2),
+                    lce_cost: toFixed(maxVal * toNumber(form.cost_factor), 2),
+                  };
+                }
+                return r;
+              });
+              const updatedForm = applyItemsToForm(form, updatedItems, balanceSettlements);
+              setItems(updatedItems);
+              setForm(updatedForm);
+              setBelowMaxCostModal({ open: false, rows: [] });
+              handleSave(true, updatedItems, updatedForm);
+            }}
+          >
+            Update to Max Purchase Cost
+          </button>
+        }
+        onConfirm={() => {
+          setBelowMaxCostModal({ open: false, rows: [] });
+          handleSave(true);
+        }}
+        onCancel={() => setBelowMaxCostModal({ open: false, rows: [] })}
+      >
+        <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
+          <p style={{ margin: 0, fontSize: "0.9rem", color: "#334155", lineHeight: 1.5 }}>
+            The following item(s) have an <strong>Actual Cost</strong> lower than the <strong>Max Purchase Cost</strong> from purchase history. Proceeding will update the LCE cost using this lower value:
+          </p>
+          <ul
+            style={{
+              margin: 0,
+              paddingLeft: "1.25rem",
+              fontSize: "0.85rem",
+              color: "#9a3412",
+              lineHeight: 1.6,
+              maxHeight: "36vh",
+              overflowY: "auto",
+            }}
+          >
+            {(belowMaxCostModal.rows || []).map((r, idx) => (
+              <li key={`${r.item_code}-${idx}`}>
+                <strong>{r.item_code}</strong> {r.item_name ? `(${r.item_name})` : ""}: Actual Cost{" "}
+                <strong>{r.actual_cost}</strong> &lt; Max Purchase Cost <strong>{r.max_cost}</strong>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </ConfirmPopupModal>
     </section>
   );
 }

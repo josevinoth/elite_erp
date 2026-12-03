@@ -18,8 +18,10 @@ function ConfirmPopupModal({
   confirmDisabled = false,
   cancelDisabled = false,
   maxWidth,
+  zIndex = 3000,
   onConfirm,
   onCancel,
+  extraActions = null,
   children = null,
 }) {
   if (!open) return null;
@@ -49,7 +51,7 @@ function ConfirmPopupModal({
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
-        zIndex: 2000,
+        zIndex,
         padding: "1rem",
       }}
       onClick={onCancel}
@@ -61,7 +63,7 @@ function ConfirmPopupModal({
         aria-label={title}
         style={{
           width: maxWidth ? `min(${maxWidth}, 94vw)` : "min(520px, 94vw)",
-          width: "min(520px, 94vw)",
+          maxHeight: "88vh",
           borderRadius: "10px",
           overflow: "hidden",
           boxShadow: "0 20px 45px rgba(0, 0, 0, 0.35)",
@@ -80,6 +82,7 @@ function ConfirmPopupModal({
             padding: "0.85rem 1.25rem",
             background: "linear-gradient(135deg, #2a3042 0%, #36405a 100%)",
             color: "#ffffff",
+            flexShrink: 0,
           }}
         >
           <h3
@@ -114,7 +117,7 @@ function ConfirmPopupModal({
             <BsXCircleFill />
           </button>
         </CardHeader>
-        <CardBody style={{ padding: "1.25rem 1.5rem", background: "#ffffff" }}>
+        <CardBody style={{ padding: "1.25rem 1.5rem", background: "#ffffff", overflowY: "auto", flex: "1 1 auto" }}>
           {message ? (
             <AlertMessage
               type={type === "error" ? "danger" : (type === "success" ? "success" : (type === "info" ? "info" : "warning"))}
@@ -129,6 +132,7 @@ function ConfirmPopupModal({
               justifyContent: "flex-end",
               gap: "0.65rem",
               marginTop: "1.25rem",
+              flexWrap: "wrap",
             }}
           >
             {cancelLabel ? (
@@ -141,6 +145,7 @@ function ConfirmPopupModal({
                 {cancelLabel}
               </button>
             ) : null}
+            {extraActions}
             {confirmLabel ? (
               <button
                 type="button"
@@ -152,14 +157,6 @@ function ConfirmPopupModal({
                 {confirmLabel}
               </button>
             ) : null}
-            <button
-              type="button"
-              className="modal-btn modal-btn--save"
-              onClick={onConfirm}
-              disabled={confirmDisabled}
-            >
-              {confirmLabel}
-            </button>
           </div>
         </CardBody>
       </div>

@@ -183,6 +183,180 @@ export async function deleteVendor(id) {
   return parseJson(res);
 }
 
+// ── Customers ─────────────────────────────────────────────
+export async function listCustomers() {
+  const res = await fetch("/api/customers/", { credentials: "include" });
+  return parseJson(res);
+}
+
+export async function getCustomer(id) {
+  const res = await fetch(`/api/customers/${id}/`, { credentials: "include" });
+  return parseJson(res);
+}
+
+export async function createCustomer(payload) {
+  const headers = await csrfHeaders();
+  const res = await fetch("/api/customers/create/", {
+    method: "POST",
+    credentials: "include",
+    headers,
+    body: JSON.stringify(payload),
+  });
+  return parseJson(res);
+}
+
+export async function updateCustomer(id, payload) {
+  const headers = await csrfHeaders();
+  const res = await fetch(`/api/customers/${id}/`, {
+    method: "PATCH",
+    credentials: "include",
+    headers,
+    body: JSON.stringify(payload),
+  });
+  return parseJson(res);
+}
+
+export async function deleteCustomer(id) {
+  const headers = await csrfHeaders();
+  delete headers["Content-Type"];
+  const res = await fetch(`/api/customers/${id}/`, {
+    method: "DELETE",
+    credentials: "include",
+    headers,
+  });
+  return parseJson(res);
+}
+
+export async function checkCustomerDownstream(id) {
+  const res = await fetch(`/api/customers/${id}/downstream-check/`, { credentials: "include" });
+  return parseJson(res);
+}
+
+// ── Project Templates ─────────────────────────────────────
+export async function listProjectTemplates() {
+  const res = await fetch("/api/project-templates/", { credentials: "include" });
+  return parseJson(res);
+}
+
+export async function getProjectTemplate(id) {
+  const res = await fetch(`/api/project-templates/${id}/`, { credentials: "include" });
+  return parseJson(res);
+}
+
+export async function createProjectTemplate(payload) {
+  const headers = await csrfHeaders();
+  const res = await fetch("/api/project-templates/create/", {
+    method: "POST",
+    credentials: "include",
+    headers,
+    body: JSON.stringify(payload),
+  });
+  return parseJson(res);
+}
+
+export async function updateProjectTemplate(id, payload) {
+  const headers = await csrfHeaders();
+  const res = await fetch(`/api/project-templates/${id}/`, {
+    method: "PATCH",
+    credentials: "include",
+    headers,
+    body: JSON.stringify(payload),
+  });
+  return parseJson(res);
+}
+
+export async function deleteProjectTemplate(id) {
+  const headers = await csrfHeaders();
+  delete headers["Content-Type"];
+  const res = await fetch(`/api/project-templates/${id}/`, {
+    method: "DELETE",
+    credentials: "include",
+    headers,
+  });
+  return parseJson(res);
+}
+
+export async function checkProjectTemplateDownstream(id) {
+  const res = await fetch(`/api/project-templates/${id}/downstream-check/`, { credentials: "include" });
+  return parseJson(res);
+}
+
+export async function listQuotationTemplates(quotationNumber) {
+  const res = await fetch(`/api/project-quotations/${quotationNumber}/templates/`, { credentials: "include" });
+  return parseJson(res);
+}
+
+export async function previewQuotationTemplate(quotationNumber, templateId, qty) {
+  const headers = await csrfHeaders();
+  const res = await fetch(`/api/project-quotations/${quotationNumber}/templates/preview/`, {
+    method: "POST",
+    credentials: "include",
+    headers,
+    body: JSON.stringify({ template_id: templateId, qty }),
+  });
+  return parseJson(res);
+}
+
+export async function applyQuotationTemplate(quotationNumber, templateId, qty) {
+  const headers = await csrfHeaders();
+  const res = await fetch(`/api/project-quotations/${quotationNumber}/templates/apply/`, {
+    method: "POST",
+    credentials: "include",
+    headers,
+    body: JSON.stringify({ template_id: templateId, qty }),
+  });
+  return parseJson(res);
+}
+
+export async function deleteQuotationTemplate(quotationNumber, appliedId) {
+  const headers = await csrfHeaders();
+  delete headers["Content-Type"];
+  const res = await fetch(`/api/project-quotations/${quotationNumber}/templates/${appliedId}/`, {
+    method: "DELETE",
+    credentials: "include",
+    headers,
+  });
+  return parseJson(res);
+}
+
+export async function listCostingTemplates(costingId) {
+  const res = await fetch(`/api/project-costings/${costingId}/templates/`, { credentials: "include" });
+  return parseJson(res);
+}
+
+export async function previewCostingTemplate(costingId, templateId, qty) {
+  const headers = await csrfHeaders();
+  const res = await fetch(`/api/project-costings/${costingId}/templates/preview/`, {
+    method: "POST",
+    credentials: "include",
+    headers,
+    body: JSON.stringify({ template_id: templateId, qty }),
+  });
+  return parseJson(res);
+}
+
+export async function applyCostingTemplate(costingId, templateId, qty) {
+  const headers = await csrfHeaders();
+  const res = await fetch(`/api/project-costings/${costingId}/templates/apply/`, {
+    method: "POST",
+    credentials: "include",
+    headers,
+    body: JSON.stringify({ template_id: templateId, qty }),
+  });
+  return parseJson(res);
+}
+
+export async function deleteCostingTemplate(costingId, appliedId) {
+  const headers = await csrfHeaders();
+  delete headers["Content-Type"];
+  const res = await fetch(`/api/project-costings/${costingId}/templates/${appliedId}/`, {
+    method: "DELETE",
+    credentials: "include",
+    headers,
+  });
+  return parseJson(res);
+}
+
 // ── Projects ──────────────────────────────────────────────
 export async function listProjects() {
   const res = await fetch("/api/projects/", { credentials: "include" });
@@ -920,8 +1094,9 @@ export async function listLcaActuals() {
   return parseJson(res);
 }
 
-export async function listLcaMeta() {
-  const res = await fetch("/api/lca/meta/", { credentials: "include" });
+export async function listLcaMeta(lcaId = null) {
+  const url = lcaId ? `/api/lca/meta/?lca_id=${encodeURIComponent(lcaId)}` : "/api/lca/meta/";
+  const res = await fetch(url, { credentials: "include" });
   return parseJson(res);
 }
 
@@ -1009,6 +1184,11 @@ export async function updateItemCodeName(id, payload) {
   return parseJson(res);
 }
 
+export async function checkItemCodeNameDownstream(id) {
+  const res = await fetch(`/api/item-code-names/${id}/downstream-check/`, { credentials: "include" });
+  return parseJson(res);
+}
+
 export async function deleteItemCodeName(id) {
   const headers = await csrfHeaders();
   delete headers["Content-Type"];
@@ -1017,6 +1197,58 @@ export async function deleteItemCodeName(id) {
     credentials: "include",
     headers,
   });
+  return parseJson(res);
+}
+
+export async function changeItemCodeNameLce(id, payload) {
+  const headers = await csrfHeaders();
+  const res = await fetch(`/api/item-code-names/${id}/change-lce/`, {
+    method: "POST",
+    credentials: "include",
+    headers,
+    body: JSON.stringify(payload || {}),
+  });
+  return parseJson(res);
+}
+
+export async function checkProjectCostingLceUpdates(id) {
+  const res = await fetch(`/api/project-costing/${id}/check-lce-updates/`, { credentials: "include" });
+  return parseJson(res);
+}
+
+export async function applyProjectCostingLceUpdates(id) {
+  const headers = await csrfHeaders();
+  const res = await fetch(`/api/project-costing/${id}/apply-lce-updates/`, {
+    method: "POST",
+    credentials: "include",
+    headers,
+    body: JSON.stringify({}),
+  });
+  return parseJson(res);
+}
+
+export async function checkProjectQuotationLceUpdates(id) {
+  const res = await fetch(`/api/project-quotation/${id}/check-lce-updates/`, { credentials: "include" });
+  return parseJson(res);
+}
+
+export async function applyProjectQuotationLceUpdates(id) {
+  const headers = await csrfHeaders();
+  const res = await fetch(`/api/project-quotation/${id}/apply-lce-updates/`, {
+    method: "POST",
+    credentials: "include",
+    headers,
+    body: JSON.stringify({}),
+  });
+  return parseJson(res);
+}
+
+export async function getAuditHistory(modelName, objectId) {
+  const qs = new URLSearchParams({
+    model: String(modelName || ""),
+    object_id: String(objectId ?? ""),
+  });
+  const res = await fetch(`/api/audit-history/?${qs.toString()}`, { credentials: "include" });
   return parseJson(res);
 }
 
@@ -1068,6 +1300,11 @@ export async function getLabFurnitureItemOrderedPos(id) {
   return parseJson(res);
 }
 
+export async function getLabFurnitureItemConsumedProjects(id) {
+  const res = await fetch(`/api/lab-furniture-items/${id}/consumed-projects/`, { credentials: "include" });
+  return parseJson(res);
+}
+
 
 export async function listLabFurnitureItemCategories() {
   const res = await fetch("/api/lab-furniture-item-categories/", { credentials: "include" });
@@ -1085,6 +1322,17 @@ export async function createLabFurnitureItemCategory(payload) {
   return parseJson(res);
 }
 
+export async function updateLabFurnitureItemCategory(id, payload) {
+  const headers = await csrfHeaders();
+  const res = await fetch(`/api/lab-furniture-item-categories/${id}/`, {
+    method: "PATCH",
+    credentials: "include",
+    headers,
+    body: JSON.stringify(payload),
+  });
+  return parseJson(res);
+}
+
 // ── Stock Purchase ────────────────────────────────────────
 export async function listStockPurchases() {
   const res = await fetch("/api/stock-purchases/", { credentials: "include" });
@@ -1093,6 +1341,16 @@ export async function listStockPurchases() {
 
 export async function getStockPurchaseById(id) {
   const res = await fetch(`/api/stock-purchases/${id}/`, { credentials: "include" });
+  return parseJson(res);
+}
+
+export async function getStockPurchaseItemGrns(itemCodeOrId) {
+  const res = await fetch(`/api/purchase-items/${encodeURIComponent(itemCodeOrId)}/grns/`, { credentials: "include" });
+  return parseJson(res);
+}
+
+export async function getStockPurchaseItemConsumedProjects(id) {
+  const res = await fetch(`/api/stock-purchase-items/${id}/consumed-projects/`, { credentials: "include" });
   return parseJson(res);
 }
 
@@ -1115,6 +1373,11 @@ export async function updateStockPurchase(id, payload) {
     headers,
     body: JSON.stringify(payload),
   });
+  return parseJson(res);
+}
+
+export async function checkStockPurchaseDownstream(id) {
+  const res = await fetch(`/api/stock-purchases/${id}/downstream-check/`, { credentials: "include" });
   return parseJson(res);
 }
 

@@ -15,6 +15,7 @@ async function noopDelete() {
 
 function StandardListPage({
   title,
+  titleIcon = null,
   description = null,
   columns,
   fetchRows,
@@ -35,12 +36,14 @@ function StandardListPage({
   renderFooter = null,
   editButtonTo = null,
   deleteFn = null,
+  checkDeleteAllowedFn = null,
   deleteDisabledPredicate = null,
   deleteDisabledTitle = "Delete",
   deleteConfirmFn = null,
   showDefaultEdit = false,
   showDefaultDelete = false,
   enableRowClickEdit = true,
+  tableWrapClassName = null,
 }) {
   const fetchFn = useCallback(async () => {
     const data = await fetchRows();
@@ -50,6 +53,7 @@ function StandardListPage({
   return (
     <CrudPage
       title={title}
+      titleIcon={titleIcon}
       description={description}
       columns={columns}
       fields={[]}
@@ -57,6 +61,7 @@ function StandardListPage({
       createFn={noopCreate}
       updateFn={noopUpdate}
       deleteFn={deleteFn || noopDelete}
+      checkDeleteAllowedFn={checkDeleteAllowedFn}
       rowKey={rowKey}
       addButtonTo={addButtonTo}
       addButtonLabel={addButtonLabel}
@@ -65,6 +70,7 @@ function StandardListPage({
       exportFileName={exportFileName || title}
       includeAuditColumns={includeAuditColumns}
       tableMaxHeight={tableMaxHeight}
+      tableWrapClassName={tableWrapClassName}
       stickyHeader={stickyHeader}
       defaultPageSize={defaultPageSize}
       pageSizeOptions={pageSizeOptions}

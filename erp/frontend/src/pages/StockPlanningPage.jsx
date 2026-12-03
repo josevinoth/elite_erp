@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import PageLoader from "../components/PageLoader";
 
 import { listStockPlanningItems } from "../services/crudApi";
 
@@ -82,7 +83,7 @@ function StockPlanningPage() {
         </p>
       ) : null}
 
-      {loading ? <p className="users-status">Loading stock planning items...</p> : null}
+      {loading ? <PageLoader label="Loading..." /> : null}
 
       {!loading ? (
         <div className="users-table-wrap" style={{ overflowX: "auto" }}>

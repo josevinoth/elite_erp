@@ -13,12 +13,18 @@ def _as_decimal(value, default="0"):
 
 
 def resolve_lce_cost_for_item(item_code):
+    from ..sub_models.item_code_name import ItemCodeName
     from ..sub_models.lce_estimate import LCEEstimate, LCEEstimateItem
     from ..sub_models.stock_purchase import StockPurchaseItem
 
     normalized_code = normalize_text(getattr(item_code, "item_code", item_code)).upper()
     if not normalized_code:
-        return Decimal("0.00")
+        return Decimal("0.000")
+
+    # 0. Check explicit active LCE cost selected in Item Master
+    master_code_obj = ItemCodeName.objects.filter(item_code__iexact=normalized_code).only("active_lce_cost").first()
+    if master_code_obj and master_code_obj.active_lce_cost is not None and master_code_obj.active_lce_cost > 0:
+        return _quantize(master_code_obj.active_lce_cost, "0.001")
 
     # 1. Check StockPurchaseItem with lce_cost
     sp_item = (
@@ -30,21 +36,21 @@ def resolve_lce_cost_for_item(item_code):
         .first()
     )
     if sp_item and sp_item.lce_cost > 0:
-        qty = _as_decimal(sp_item.quantity or 1)
+        qty = _as_decimal(sp_item.purchase_qty or sp_item.quantity or 1)
         unit_lce = (_as_decimal(sp_item.lce_cost) / qty) if qty > 0 else _as_decimal(sp_item.lce_cost)
-        return _quantize(unit_lce, "0.01")
+        return _quantize(unit_lce, "0.001")
 
-    # 2. Check LCEEstimateItem
+    # 2. Check LCEEstimateItem (highest LCE value on top)
     lce_item = (
         LCEEstimateItem.objects.filter(
             item_code__item_code_ref__item_code__iexact=normalized_code,
             lce_cost__gt=0,
         )
-        .order_by("-updated_at", "-id")
+        .order_by("-lce_cost", "-updated_at", "-id")
         .first()
     )
     if lce_item and lce_item.lce_cost > 0:
-        return _quantize(lce_item.lce_cost, "0.01")
+        return _quantize(lce_item.lce_cost, "0.001")
 
     # 3. Check LCEEstimate
     est = (
@@ -52,13 +58,13 @@ def resolve_lce_cost_for_item(item_code):
             item_code__item_code_ref__item_code__iexact=normalized_code,
             lce_cost__gt=0,
         )
-        .order_by("-updated_at", "-id")
+        .order_by("-lce_cost", "-updated_at", "-id")
         .first()
     )
     if est and est.lce_cost > 0:
-        return _quantize(est.lce_cost, "0.01")
+        return _quantize(est.lce_cost, "0.001")
 
-    return Decimal("0.00")
+    return Decimal("0.000")
 
 
 def calculate_costs(item_code, requested_qty, actual_cost=None):
@@ -72,11 +78,12 @@ def calculate_costs(item_code, requested_qty, actual_cost=None):
         purchase_rows = StockPurchaseItem.objects.filter(item_code__item_code_ref__item_code__iexact=normalized_code).only(
             "lce_cost",
             "unit_price",
+            "purchase_qty",
             "quantity",
         )
         for row in purchase_rows:
             if row.lce_cost not in (None, "") and _as_decimal(row.lce_cost) > 0:
-                q = _as_decimal(row.quantity or 1)
+                q = _as_decimal(row.purchase_qty or row.quantity or 1)
                 costs.append(_as_decimal(row.lce_cost) / q if q > 0 else _as_decimal(row.lce_cost))
             elif row.unit_price not in (None, "") and _as_decimal(row.unit_price) > 0:
                 costs.append(_as_decimal(row.unit_price))
@@ -91,12 +98,12 @@ def calculate_costs(item_code, requested_qty, actual_cost=None):
     total_cost = requested_qty_decimal * effective_actual_cost
 
     return {
-        "max_cost": _quantize(max_cost, "0.01"),
-        "min_cost": _quantize(min_cost, "0.01"),
-        "actual_cost": _quantize(effective_actual_cost, "0.01"),
-        "total_cost": _quantize(total_cost, "0.01"),
-        "cost_per_qty": _quantize(effective_actual_cost, "0.01"),
-        "lce_cost": _quantize(lce_cost, "0.01"),
+        "max_cost": _quantize(max_cost, "0.001"),
+        "min_cost": _quantize(min_cost, "0.001"),
+        "actual_cost": _quantize(effective_actual_cost, "0.001"),
+        "total_cost": _quantize(total_cost, "0.001"),
+        "cost_per_qty": _quantize(effective_actual_cost, "0.001"),
+        "lce_cost": _quantize(lce_cost, "0.001"),
     }
 
 
@@ -159,5 +166,4 @@ def calculate_summary_totals(
         "undiscounted_quote_value": _quantize(undiscounted_quote_value, "0.01"),
         "factor": _quantize(factor, "0.0001"),
     }
-
 

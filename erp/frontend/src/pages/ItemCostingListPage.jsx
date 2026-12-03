@@ -4,6 +4,7 @@ import { deleteItemCosting, listItemCosting } from "../services/ItemCostingServi
 
 const TABLE_COLUMNS = [
   { key: "project_ref", label: "Project Ref" },
+  { key: "customer_name", label: "Customer" },
   { key: "item_code", label: "Item Code" },
   { key: "item_description", label: "Description" },
   { key: "cost_max", label: "Max Cost" },

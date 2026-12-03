@@ -92,7 +92,7 @@ def _serialize_purchase_item(item):
         elif getattr(item.vendor_detail, "created_at", None):
             p_date = item.vendor_detail.created_at.strftime("%Y-%m-%d")
 
-    qty = Decimal(str(item.quantity or 0))
+    qty = Decimal(str(item.purchase_qty if getattr(item, "purchase_qty", None) not in (None, "", 0, Decimal("0")) else (item.quantity or 0)))
     unit_price = Decimal(str(item.unit_price or 0))
     tax_val = Decimal(str(getattr(item, "tax", 0) or 0))
     total_price = Decimal(str(item.total_price or 0))
@@ -115,6 +115,7 @@ def _serialize_purchase_item(item):
         "item_name": item.item_name,
         "item_code": code_val,
         "quantity": str(item.quantity),
+        "purchase_qty": str(item.purchase_qty if getattr(item, "purchase_qty", None) not in (None, "") else item.quantity),
         "unit_price": str(item.unit_price),
         "total_price": str(item.total_price),
         "tax": str(tax_val),
@@ -360,12 +361,32 @@ def lca_actuals_meta_api_view(request):
         _serialize_currency(row)
         for row in CountryCurrency.objects.filter(is_active=True).order_by("sort_order", "country_name")
     ]
+    lca_id = str(request.GET.get("lca_id") or "").strip()
     stock_purchases = []
     for sp in StockPurchaseVendorDetail.objects.select_related("vendor").prefetch_related("items").order_by("-id"):
+        sp_items = list(sp.items.all())
+        if not sp_items:
+            continue
+        is_linked_to_other_lca = any(
+            getattr(it, "lca_actuals_id", None) is not None
+            and (not lca_id or str(it.lca_actuals_id) != lca_id)
+            for it in sp_items
+        )
+        if is_linked_to_other_lca:
+            continue
         invoice = sp.invoice_number
         sp_num = f"SPV{sp.pk:04d}"
+        vendor_name = sp.vendor.vendor_name if getattr(sp, "vendor", None) else ""
         label = f"{sp_num} | Invoice: {invoice}" if invoice else sp_num
-        stock_purchases.append({"id": sp.id, "label": label, "invoice_number": invoice, "purchase_number": sp_num})
+        if vendor_name:
+            label = f"{label} | {vendor_name}"
+        stock_purchases.append({
+            "id": sp.id,
+            "label": label,
+            "invoice_number": invoice,
+            "purchase_number": sp_num,
+            "vendor_name": vendor_name,
+        })
     return JsonResponse({"charge_types": charge_types, "currencies": currencies, "stock_purchases": stock_purchases})
 
 

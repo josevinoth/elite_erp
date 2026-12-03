@@ -156,7 +156,10 @@ def _get_purchase_reference(item_code):
             uom_label = purchase_uom.symbol or purchase_uom.name or ""
 
     return {
-        "purchase_qty": str(purchase_item.quantity) if purchase_item else "0",
+        "purchase_qty": str(
+            (purchase_item.purchase_qty if purchase_item.purchase_qty > 0 else purchase_item.quantity)
+            if purchase_item else "0"
+        ),
         "purchase_uom": uom_label,
         "purchase_uom_id": purchase_uom_id,
         "purchase_length": str(item_master.length) if item_master else "0",
@@ -185,6 +188,7 @@ def _serialize(row):
         "id": row.pk,
         "project_ref": _project_ref_label(row.ic_project_ref) if project_ref_id else "",
         "project_ref_id": project_ref_id,
+        "customer_name": row.ic_project_ref.customer.name if project_ref_id and getattr(row.ic_project_ref, "customer", None) else "",
         "item_category": row.ic_item_category.name if item_category_id else "",
         "item_category_id": item_category_id,
         "item_code": row.ic_item_code,
@@ -401,4 +405,3 @@ def item_costing_detail_api_view(request, pk):
         setattr(row, key, value)
     row.save()
     return JsonResponse({"success": True, "item": _serialize(row)})
-
