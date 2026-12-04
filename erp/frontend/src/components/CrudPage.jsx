@@ -16,12 +16,15 @@ import {
   BsCartPlus,
   BsCheckCircle,
   BsClock,
+  BsClockHistory,
   BsBoxSeam,
 } from "react-icons/bs";
 import Select from "react-select";
 import { exportRowsToExcel } from "../utils/exportToExcel";
 import PaginationControls from "./PaginationControls";
 import ConfirmPopupModal from "./ConfirmPopupModal";
+import HistoryModal, { inferHistoryModelName } from "./HistoryModal";
+import PageLoader from "./PageLoader";
 
 const AUDIT_COLUMN_KEYS = ["updated_by", "updated_on"];
 
@@ -199,6 +202,7 @@ function withAuditFields(row) {
 function CrudPage({
   title,
   titleIcon = null,
+  historyModelName = null,
   columns,
   fields,
   fetchFn,
@@ -882,8 +886,15 @@ function CrudPage({
       ? saveDisabledPredicate(editRow, formValues)
       : false;
 
+  const [historyModalState, setHistoryModalState] = useState({
+    open: false,
+    objectId: null,
+    label: "",
+  });
+  const resolvedHistoryModelName = historyModelName || inferHistoryModelName(title);
+
   const hasActionsColumn =
-    (rowActions && rowActions.length > 0) || showEditButton || showDeleteButton;
+    (rowActions && rowActions.length > 0) || showEditButton || showDeleteButton || Boolean(resolvedHistoryModelName);
 
   const effectiveTableMaxHeight = tableMaxHeight || (stickyHeader ? "60vh" : null);
   const titleVariant = getTitleVariant(title);
@@ -956,7 +967,7 @@ function CrudPage({
       </div>
 
       {!showModal && error ? <p className="users-status users-status--error">{error}</p> : null}
-      {loading ? <p className="users-status">Loading...</p> : null}
+      {loading ? <PageLoader /> : null}
 
       <div
         className={`users-table-wrap${stickyHeader ? " users-table-wrap--sticky" : ""}${tableWrapClassName ? ` ${tableWrapClassName}` : ""}`}
@@ -1021,7 +1032,7 @@ function CrudPage({
               {hasActionsColumn ? (
                 <th
                   className={`${stickyHeader ? "users-table__sticky-head " : ""}users-table__actions-col`}
-                  style={{ width: "50px", minWidth: "45px", maxWidth: "55px", textAlign: "center" }}
+                  style={{ minWidth: "95px", textAlign: "center" }}
                 >
                   Actions
                 </th>
@@ -1055,7 +1066,7 @@ function CrudPage({
               {hasActionsColumn ? (
                 <th
                   className={`${stickyHeader ? "users-table__sticky-filter " : ""}users-table__actions-col`}
-                  style={{ width: "50px", minWidth: "45px", maxWidth: "55px", textAlign: "center" }}
+                  style={{ minWidth: "95px", textAlign: "center" }}
                 />
               ) : null}
             </tr>
@@ -1109,10 +1120,37 @@ function CrudPage({
                   {hasActionsColumn ? (
                     <td
                       className="users-table__actions-col"
-                      style={{ width: "50px", minWidth: "45px", maxWidth: "55px", textAlign: "center" }}
+                      style={{ minWidth: "95px", textAlign: "center" }}
                       onClick={(e) => e.stopPropagation()}
                     >
                       <div className="users-actions">
+                        {resolvedHistoryModelName ? (
+                          <button
+                            type="button"
+                            className="users-action"
+                            style={{ background: "#e0f2fe", color: "#0369a1" }}
+                            aria-label="History"
+                            title="View Change History"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              const rowLabel =
+                                row.project_id ||
+                                row.item_code ||
+                                row.vendor_name ||
+                                row.name ||
+                                row.lce_number ||
+                                row.lca_number ||
+                                `#${row[rowKey]}`;
+                              setHistoryModalState({
+                                open: true,
+                                objectId: row[rowKey],
+                                label: String(rowLabel),
+                              });
+                            }}
+                          >
+                            <BsClockHistory aria-hidden="true" />
+                          </button>
+                        ) : null}
                         {rowActions.map((action) => {
                           const Icon = action.icon;
                           const isDisabled =
@@ -1437,6 +1475,14 @@ function CrudPage({
           </div>
         ) : null}
       </ConfirmPopupModal>
+
+      <HistoryModal
+        open={historyModalState.open}
+        modelName={resolvedHistoryModelName}
+        objectId={historyModalState.objectId}
+        recordLabel={historyModalState.label}
+        onClose={() => setHistoryModalState({ open: false, objectId: null, label: "" })}
+      />
     </section>
   );
 }

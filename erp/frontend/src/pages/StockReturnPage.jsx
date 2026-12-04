@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import ActionConfirmationPage from "../components/ActionConfirmationPage";
 import ConfirmPopupModal from "../components/ConfirmPopupModal";
+import PageLoader from "../components/PageLoader";
 import { listStockReturnItems, updateStockReturnItem } from "../services/crudApi";
 import { getSessionUser } from "../services/sessionUser";
 import AlertMessage from "../components/AlertMessage";
@@ -282,7 +283,7 @@ function StockReturnPage() {
         </ConfirmPopupModal>
       ) : null}
       {!confirmation.open && !(isAdmin || isStockRole) ? <AlertMessage type="warning" message="Stock team, project owners, or admin can update return status." /> : null}
-      {!confirmation.open && loading ? <p className="users-status">Loading stock return items...</p> : null}
+      {!confirmation.open && loading ? <PageLoader label="Loading..." /> : null}
       {!confirmation.open && !loading ? (
         <>
           <AlertMessage

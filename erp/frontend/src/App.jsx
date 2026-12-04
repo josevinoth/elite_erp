@@ -1,7 +1,9 @@
 import {lazy, Suspense, useCallback, useEffect, useState} from "react";
 import {Navigate, Route, Routes, useNavigate} from "react-router-dom";
 import ProjectHeader from "./components/ProjectHeader";
+import Breadcrumbs from "./components/Breadcrumbs";
 import ErrorBoundary from "./components/ErrorBoundary";
+import PageLoader from "./components/PageLoader";
 import CdcTeamExpencePage from "./pages/CdcTeamExpencePage";
 import CutOptimiserListPage from "./pages/CutOptimiserListPage";
 import CostingPage from "./pages/CostingPage";
@@ -138,10 +140,11 @@ function App() {
                 messageAlerts={messageAlerts}
                 layoutDrawingAlerts={layoutDrawingAlerts}
             />
+            <Breadcrumbs isAuthenticated={Boolean(currentUser)} />
 
             <div className="app-content">
                 <ErrorBoundary>
-                    <Suspense fallback={<p className="users-status">Loading module...</p>}>
+                    <Suspense fallback={<PageLoader label="Loading..." />}>
                     <Routes>
                         <Route path="/" element={<Navigate to={homePath} replace/>}/>
                         <Route path="/login" element={<LoginPage onLoginSuccess={setCurrentUser}/>}/>

@@ -365,16 +365,28 @@ def lca_actuals_meta_api_view(request):
     stock_purchases = []
     for sp in StockPurchaseVendorDetail.objects.select_related("vendor").prefetch_related("items").order_by("-id"):
         sp_items = list(sp.items.all())
-        if sp_items and all(
+        if not sp_items:
+            continue
+        is_linked_to_other_lca = any(
             getattr(it, "lca_actuals_id", None) is not None
             and (not lca_id or str(it.lca_actuals_id) != lca_id)
             for it in sp_items
-        ):
+        )
+        if is_linked_to_other_lca:
             continue
         invoice = sp.invoice_number
         sp_num = f"SPV{sp.pk:04d}"
+        vendor_name = sp.vendor.vendor_name if getattr(sp, "vendor", None) else ""
         label = f"{sp_num} | Invoice: {invoice}" if invoice else sp_num
-        stock_purchases.append({"id": sp.id, "label": label, "invoice_number": invoice, "purchase_number": sp_num})
+        if vendor_name:
+            label = f"{label} | {vendor_name}"
+        stock_purchases.append({
+            "id": sp.id,
+            "label": label,
+            "invoice_number": invoice,
+            "purchase_number": sp_num,
+            "vendor_name": vendor_name,
+        })
     return JsonResponse({"charge_types": charge_types, "currencies": currencies, "stock_purchases": stock_purchases})
 
 

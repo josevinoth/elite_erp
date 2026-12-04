@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
+import PageLoader from "../components/PageLoader";
 import {
   BsBoxes,
   BsCashCoin,
   BsClipboardData,
+  BsClockHistory,
   BsPlusCircleFill,
   BsX,
 } from "react-icons/bs";
+import HistoryModal from "../components/HistoryModal";
 import {
   addProjectLifecycleStatusOption,
   createProject,
@@ -110,6 +113,7 @@ function ProjectsAddPage() {
   const [approverOptions, setApproverOptions] = useState([]);
   const [formValues, setFormValues] = useState(() => ({ ...EMPTY_FORM }));
   const [loading, setLoading] = useState(isEditMode);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [savingProject, setSavingProject] = useState(false);
   const [projectError, setProjectError] = useState("");
   const [projectStatus, setProjectStatus] = useState("");
@@ -402,15 +406,6 @@ function ProjectsAddPage() {
       } else if (projectError && projectError.includes("Project ID")) {
         setProjectError("");
       }
-    } else if (name === "project_name") {
-      const dup = existingProjects.find(
-        (p) => String(p.id) !== currentId && String(p.project_name || "").trim().toLowerCase() === trimmed
-      );
-      if (dup) {
-        setProjectError(`Project Name '${value.trim()}' already exists. Duplicate project name is not allowed.`);
-      } else if (projectError && projectError.includes("Project Name")) {
-        setProjectError("");
-      }
     }
   };
 
@@ -435,21 +430,18 @@ function ProjectsAddPage() {
       return;
     }
 
+    if (!String(formValues.customer || "").trim()) {
+      setProjectError("Customer is required.");
+      setSavingProject(false);
+      return;
+    }
+
     const currentId = isEditMode ? String(projectId) : null;
     const dupId = existingProjects.find(
       (p) => String(p.id) !== currentId && String(p.project_id || "").trim().toLowerCase() === trimmedId.toLowerCase()
     );
     if (dupId) {
       setProjectError(`Project ID '${trimmedId}' already exists. Duplicate project ID is not allowed.`);
-      setSavingProject(false);
-      return;
-    }
-
-    const dupName = existingProjects.find(
-      (p) => String(p.id) !== currentId && String(p.project_name || "").trim().toLowerCase() === trimmedName.toLowerCase()
-    );
-    if (dupName) {
-      setProjectError(`Project Name '${trimmedName}' already exists. Duplicate project name is not allowed.`);
       setSavingProject(false);
       return;
     }
@@ -549,19 +541,31 @@ function ProjectsAddPage() {
         <h1 className="module-page__title module-page__title--projects pq-title">
           {isEditMode ? "Project Edit" : "Project Add"}
         </h1>
-        <button
-          type="button"
-          className="crud-add-btn"
-          onClick={() => navigate("/projects")}
-          disabled={savingProject}
-        >
-          Back to List
-        </button>
+        <div style={{ display: "inline-flex", alignItems: "center", gap: "0.5rem" }}>
+          {isEditMode ? (
+            <button
+              type="button"
+              className="users-action users-action--history"
+              style={{ width: "auto", padding: "0 0.7rem", gap: "0.35rem", fontSize: "0.82rem", fontWeight: 600 }}
+              onClick={() => setHistoryOpen(true)}
+              title="View Project Change History"
+            >
+              <BsClockHistory aria-hidden="true" />
+              <span>History</span>
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="crud-add-btn"
+            onClick={() => navigate("/projects")}
+            disabled={savingProject}
+          >
+            Back to List
+          </button>
+        </div>
       </div>
 
-      {projectError ? <p className="users-status users-status--error">{projectError}</p> : null}
-      {projectStatus ? <p className="users-status users-status--success">{projectStatus}</p> : null}
-      {loading ? <p className="users-status">Loading project...</p> : null}
+      {loading ? <PageLoader label="Loading..." /> : null}
 
       {!loading ? (
         <>
@@ -594,10 +598,10 @@ function ProjectsAddPage() {
 
               {/* Row 2 */}
               <div className="lca-field-pair">
-                <label className="lca-label" htmlFor="project-customer">Customer</label>
+                <label className="lca-label" htmlFor="project-customer">Customer *</label>
                 <div className="lca-input">
-                  <select id="project-customer" name="customer" className="auth-input" value={formValues.customer} onChange={handleChange}>
-                    <option value="">Select Customer (Optional)</option>
+                  <select id="project-customer" name="customer" className="auth-input" value={formValues.customer} onChange={handleChange} required>
+                    <option value="">Select Customer</option>
                     {customerOptions.map((opt) => (
                       <option key={`customer-${opt.value}`} value={opt.value}>{opt.label}</option>
                     ))}
@@ -658,7 +662,21 @@ function ProjectsAddPage() {
               <div className="lca-field-pair">
                 <label className="lca-label" htmlFor="order-value">Order Value (OMR)</label>
                 <div className="lca-input">
-                  <input id="order-value" name="order_value_omr" type="number" className="auth-input" value={formValues.order_value_omr} onChange={handleChange} step="any" />
+                  <input
+                    id="order-value"
+                    name="order_value_omr"
+                    type="number"
+                    className="auth-input"
+                    value={formValues.order_value_omr}
+                    onChange={handleChange}
+                    onBlur={(e) => {
+                      const raw = String(e.target.value || "").trim();
+                      if (raw !== "" && Number.isFinite(Number(raw))) {
+                        setFormValues((prev) => ({ ...prev, order_value_omr: Number(raw).toFixed(3) }));
+                      }
+                    }}
+                    step="0.001"
+                  />
                 </div>
               </div>
 
@@ -865,7 +883,9 @@ function ProjectsAddPage() {
               </div>
 
               {/* Actions */}
-              <div style={{ gridColumn: "1 / -1", display: "flex", justifyContent: "flex-end", gap: "0.75rem", marginTop: "0.75rem" }}>
+              <div style={{ gridColumn: "1 / -1", display: "flex", justifyContent: "flex-end", alignItems: "center", flexWrap: "wrap", gap: "0.75rem", marginTop: "0.75rem" }}>
+                {projectError ? <span className="users-status users-status--error" style={{ margin: 0, flex: "1 1 260px" }}>{projectError}</span> : null}
+                {projectStatus ? <span className="users-status users-status--success" style={{ margin: 0, flex: "1 1 260px" }}>{projectStatus}</span> : null}
                 <button type="button" className="modal-btn modal-btn--cancel" onClick={() => navigate("/projects")} disabled={savingProject}>Cancel</button>
                 <button type="submit" className="modal-btn modal-btn--save" disabled={savingProject}>{savingProject ? "Saving..." : "Save"}</button>
               </div>
@@ -1112,6 +1132,13 @@ function ProjectsAddPage() {
           ) : null}
         </>
       ) : null}
+      <HistoryModal
+        open={historyOpen}
+        modelName="Project"
+        objectId={projectId}
+        recordLabel={formValues.project_id || `#${projectId}`}
+        onClose={() => setHistoryOpen(false)}
+      />
     </section>
   );
 }

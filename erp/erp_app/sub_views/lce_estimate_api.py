@@ -255,20 +255,6 @@ def _save_lce_items(estimate, items_payload):
         if master_item.pk in seen_item_ids:
             raise ValidationError(f"Duplicate item '{item_code_display}' in items list. Each item code can only be linked once.")
         seen_item_ids.add(master_item.pk)
-
-        # Ensure this item is not already linked to another LCE estimate
-        other_link = (
-            LCEEstimateItem.objects.filter(item_code=master_item)
-            .exclude(lce_estimate=estimate)
-            .select_related("lce_estimate")
-            .first()
-        )
-        if other_link:
-            raise ValidationError(
-                f"Item '{item_code_display}' is already linked to LCE #{other_link.lce_estimate_id}. "
-                f"An item code can only be linked to one LCE."
-            )
-
         validated_items.append((master_item, row))
 
     # 2. Guard: if this estimate is already saved in the database,

@@ -359,7 +359,7 @@ def sync_purchase_item_consumed_quantities(purchase_item_ids, *, refresh_master=
         if purchase_item.item_code_id:
             changed_master_ids.add(purchase_item.item_code_id)
     if refresh_master and changed_master_ids:
-        _update_master_stock_quantities(changed_master_ids)
+        sync_all_master_item_physical_qty()
     return consumed_by_id
 
 
@@ -1018,56 +1018,29 @@ def _first_duplicate_code_for_invoice(invoice_number, items_payload, exclude_pur
 
 def sync_all_master_item_physical_qty():
     """
-    Recalculates available physical stock from received and consumed GRN quantities,
-    then updates the related order recommendation totals.
+    Recalculates physical_qty on all LabFurnitureItem records based on
+    total purchased quantity from StockPurchaseItem records (GRNs),
+    and updates physical_plus_ordered_qty, to_order_qty, and
+    to_order_qty_including_free_stock.
     """
-    purchase_item_ids = list(
-        StockPurchaseItem.objects.filter(item_code__isnull=False).values_list("id", flat=True)
-    )
-    sync_purchase_item_consumed_quantities(purchase_item_ids, refresh_master=False)
-    _update_master_stock_quantities()
-
-
-def _update_master_stock_quantities(item_master_ids=None):
-    purchase_items = StockPurchaseItem.objects.filter(item_code__isnull=False)
-    if item_master_ids is not None:
-        purchase_items = purchase_items.filter(item_code_id__in=item_master_ids)
-
+    from django.db.models import Sum
     purchased_by_item = dict(
-        purchase_items.values("item_code_id")
-        .annotate(tot=Sum("purchase_qty"))
-        .values_list("item_code_id", "tot")
-    )
-    consumed_by_item = dict(
-        purchase_items.values("item_code_id")
+        StockPurchaseItem.objects.filter(item_code__isnull=False)
+        .values("item_code_id")
         .annotate(tot=Sum("quantity"))
         .values_list("item_code_id", "tot")
     )
     purchased_by_code = dict(
-        purchase_items.filter(item_code__item_code_ref__isnull=False)
-        .values("item_code__item_code_ref__item_code")
-        .annotate(tot=Sum("purchase_qty"))
-        .values_list("item_code__item_code_ref__item_code", "tot")
-    )
-    consumed_by_code = dict(
-        purchase_items.filter(item_code__item_code_ref__isnull=False)
+        StockPurchaseItem.objects.filter(item_code__item_code_ref__isnull=False)
         .values("item_code__item_code_ref__item_code")
         .annotate(tot=Sum("quantity"))
         .values_list("item_code__item_code_ref__item_code", "tot")
     )
 
     all_masters = LabFurnitureItem.objects.select_related("item_code_ref")
-    if item_master_ids is not None:
-        all_masters = all_masters.filter(pk__in=item_master_ids)
     for m in all_masters:
         code = m.item_code_ref.item_code.strip().upper() if m.item_code_ref else ""
-        purchased_qty = purchased_by_item.get(m.id) or (
-            purchased_by_code.get(code) if code else None
-        ) or Decimal("0")
-        consumed_qty = consumed_by_item.get(m.id) or (
-            consumed_by_code.get(code) if code else None
-        ) or Decimal("0")
-        new_phys = max(purchased_qty - consumed_qty, Decimal("0"))
+        new_phys = purchased_by_item.get(m.id) or (purchased_by_code.get(code) if code else None) or Decimal("0")
 
         ord_qty = Decimal(str(m.ordered_qty or 0))
         tot_req = Decimal(str(m.total_reqd or 0))
@@ -1196,7 +1169,6 @@ def create_stock_purchase_api_view(request):
             from .place_stock_order_api import update_po_status_from_grn
             update_po_status_from_grn(po)
         sync_all_master_item_physical_qty()
-        lce_cost_updates = _sync_lce_cost_on_purchase(saved_items)
     except ValueError as exc:
         obj.delete()
         return JsonResponse({"message": str(exc)}, status=400)
@@ -1453,7 +1425,6 @@ def stock_purchase_detail_api_view(request, pk):
             if old_po and old_po != obj.purchase_order:
                 update_po_status_from_grn(old_po)
             sync_all_master_item_physical_qty()
-            lce_cost_updates = _sync_lce_cost_on_purchase(saved_items)
         except ValueError as exc:
             return JsonResponse({"message": str(exc)}, status=400)
 

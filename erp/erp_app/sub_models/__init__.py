@@ -123,4 +123,7 @@ __all__ = [
     "CutSize",
     "UOM",
     "ItemType_info",
+    "AuditChangeLog",
 ]
+
+from .audit_change_log import AuditChangeLog

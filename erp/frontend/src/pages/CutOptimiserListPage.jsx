@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
-import { BsPencilSquare, BsTrashFill } from "react-icons/bs";
+import { BsClockHistory, BsTrashFill } from "react-icons/bs";
 import { Link, useNavigate } from "react-router-dom";
+import HistoryModal from "../components/HistoryModal";
 import {
   listCutOptimiserRecords,
   deleteCutOptimiserRecord,
@@ -22,6 +23,7 @@ function CutOptimiserListPage() {
   const navigate = useNavigate();
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [historyModal, setHistoryModal] = useState({ open: false, objectId: null, label: "" });
   const [searchText, setSearchText] = useState("");
   const [columnFilters, setColumnFilters] = useState({});
 
@@ -55,6 +57,7 @@ function CutOptimiserListPage() {
   const tableColumns = [
     { key: "cut_optimiser_id", label: "Cut ID" },
     { key: "project_name", label: "Project" },
+    { key: "customer_name", label: "Customer" },
     { key: "revision", label: "Revision", exportValue: (row) => `R${row.revision || 1}` },
     { key: "updated_by", label: "Updated By" },
     { key: "updated_at", label: "Updated On", exportValue: (row) => formatDateTime(row.updated_at) },
@@ -77,7 +80,10 @@ function CutOptimiserListPage() {
   }, []);
 
   const onDelete = async (row) => {
-    if (!window.confirm(`Delete ${formatCutId(row.cut_optimiser_id)}?`)) return;
+    const projInfo = row.project_name
+      ? ` (${row.project_name}${row.customer_name ? ` - ${row.customer_name}` : ""})`
+      : "";
+    if (!window.confirm(`Delete ${formatCutId(row.cut_optimiser_id)}${projInfo}?`)) return;
     await deleteCutOptimiserRecord(row.id);
     loadRows();
   };
@@ -113,6 +119,7 @@ function CutOptimiserListPage() {
             <tr>
               <th>Cut ID</th>
               <th>Project</th>
+              <th>Customer</th>
               <th style={{ textAlign: "right" }}>Revision</th>
               <th>Updated By</th>
               <th>Updated On</th>
@@ -121,6 +128,7 @@ function CutOptimiserListPage() {
             <tr>
               <th><input className="users-table__filter-input" type="text" placeholder="Filter" value={columnFilters.cut_optimiser_id ?? ""} onChange={(e) => setColumnFilters(prev => ({ ...prev, cut_optimiser_id: e.target.value }))} /></th>
               <th><input className="users-table__filter-input" type="text" placeholder="Filter" value={columnFilters.project_name ?? ""} onChange={(e) => setColumnFilters(prev => ({ ...prev, project_name: e.target.value }))} /></th>
+              <th><input className="users-table__filter-input" type="text" placeholder="Filter" value={columnFilters.customer_name ?? ""} onChange={(e) => setColumnFilters(prev => ({ ...prev, customer_name: e.target.value }))} /></th>
               <th><input className="users-table__filter-input" type="text" placeholder="Filter" value={columnFilters.revision ?? ""} onChange={(e) => setColumnFilters(prev => ({ ...prev, revision: e.target.value }))} /></th>
               <th><input className="users-table__filter-input" type="text" placeholder="Filter" value={columnFilters.updated_by ?? ""} onChange={(e) => setColumnFilters(prev => ({ ...prev, updated_by: e.target.value }))} /></th>
               <th><input className="users-table__filter-input" type="text" placeholder="Filter" value={columnFilters.updated_at ?? ""} onChange={(e) => setColumnFilters(prev => ({ ...prev, updated_at: e.target.value }))} /></th>
@@ -129,7 +137,7 @@ function CutOptimiserListPage() {
           </thead>
           <tbody>
             {loading ? (
-              <tr><td colSpan={6} style={{ textAlign: "center" }}>Loading...</td></tr>
+              <tr><td colSpan={7} style={{ textAlign: "center" }}>Loading...</td></tr>
             ) : rows.length ? (
               rows.map((row) => (
                 <tr
@@ -140,31 +148,42 @@ function CutOptimiserListPage() {
                 >
                   <td>{formatCutId(row.cut_optimiser_id)}</td>
                   <td>{row.project_name || "-"}</td>
+                  <td>{row.customer_name || "-"}</td>
                   <td style={{ textAlign: "right" }}>R{row.revision || 1}</td>
                   <td>{row.updated_by || "—"}</td>
                   <td>{formatDateTime(row.updated_at) || "—"}</td>
                   <td onClick={(e) => e.stopPropagation()}>
-                    <button
-                      type="button"
-                      className="users-action users-action--edit"
-                      title="Edit"
-                      aria-label="Edit"
-                      onClick={() => navigate(`/projects/cut-optimiser/record/${row.id}`)}
-                    >
-                      <BsPencilSquare aria-hidden="true" />
-                    </button>
-                    <button
-                      type="button"
-                      className="users-action users-action--delete"
-                      title="Delete"
-                      aria-label="Delete"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onDelete(row);
-                      }}
-                    >
-                      <BsTrashFill aria-hidden="true" />
-                    </button>
+                    <div className="users-actions">
+                      <button
+                        type="button"
+                        className="users-action"
+                        style={{ background: "#e0f2fe", color: "#0369a1" }}
+                        title="View Change History"
+                        aria-label="History"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setHistoryModal({
+                            open: true,
+                            objectId: row.id,
+                            label: formatCutId(row.cut_optimiser_id),
+                          });
+                        }}
+                      >
+                        <BsClockHistory aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        className="users-action users-action--delete"
+                        title="Delete"
+                        aria-label="Delete"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onDelete(row);
+                        }}
+                      >
+                        <BsTrashFill aria-hidden="true" />
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))
@@ -178,6 +197,14 @@ function CutOptimiserListPage() {
           </tbody>
         </table>
       </div>
+
+      <HistoryModal
+        open={historyModal.open}
+        modelName="CutOptimiserRecord"
+        objectId={historyModal.objectId}
+        recordLabel={historyModal.label}
+        onClose={() => setHistoryModal({ open: false, objectId: null, label: "" })}
+      />
     </section>
   );
 }

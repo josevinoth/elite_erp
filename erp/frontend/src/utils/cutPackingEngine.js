@@ -88,15 +88,17 @@ function splitFreeRects(freeRects, usedRect) {
   return pruneFreeRects(next);
 }
 
-function pickBestPlacement(freeRects, pieces) {
+function pickBestPlacement(freeRects, pieces, cutPriority = "optimal") {
   let best = null;
 
   for (let pi = 0; pi < pieces.length; pi += 1) {
     const piece = pieces[pi];
-    const orientations = [
-      { w: piece.w, h: piece.h, rotated: false },
-      { w: piece.h, h: piece.w, rotated: true },
-    ];
+    const orientations = piece.allowRotation === false
+      ? [{ w: piece.w, h: piece.h, rotated: false }]
+      : [
+          { w: piece.w, h: piece.h, rotated: false },
+          { w: piece.h, h: piece.w, rotated: true },
+        ];
 
     for (let oi = 0; oi < orientations.length; oi += 1) {
       const orient = orientations[oi];
@@ -110,13 +112,24 @@ function pickBestPlacement(freeRects, pieces) {
         const longFit = Math.max(fr.w - orient.w, fr.h - orient.h);
         const areaFit = fr.w * fr.h - orient.w * orient.h;
 
-        if (
-          !best ||
-          shortFit < best.shortFit - EPS ||
-          (Math.abs(shortFit - best.shortFit) <= EPS && longFit < best.longFit - EPS) ||
-          (Math.abs(shortFit - best.shortFit) <= EPS && Math.abs(longFit - best.longFit) <= EPS && areaFit < best.areaFit - EPS) ||
-          (Math.abs(shortFit - best.shortFit) <= EPS && Math.abs(longFit - best.longFit) <= EPS && Math.abs(areaFit - best.areaFit) <= EPS && piece.area > best.piece.area + EPS)
-        ) {
+        let isBetter = !best;
+        if (!isBetter && cutPriority === "horizontal") {
+          if (Math.abs(fr.y - best.y) > EPS) isBetter = fr.y < best.y;
+          else if (Math.abs(shortFit - best.shortFit) > EPS) isBetter = shortFit < best.shortFit;
+          else if (Math.abs(longFit - best.longFit) > EPS) isBetter = longFit < best.longFit;
+        } else if (!isBetter && cutPriority === "vertical") {
+          if (Math.abs(fr.x - best.x) > EPS) isBetter = fr.x < best.x;
+          else if (Math.abs(shortFit - best.shortFit) > EPS) isBetter = shortFit < best.shortFit;
+          else if (Math.abs(longFit - best.longFit) > EPS) isBetter = longFit < best.longFit;
+        } else if (!isBetter) {
+          isBetter =
+            shortFit < best.shortFit - EPS ||
+            (Math.abs(shortFit - best.shortFit) <= EPS && longFit < best.longFit - EPS) ||
+            (Math.abs(shortFit - best.shortFit) <= EPS && Math.abs(longFit - best.longFit) <= EPS && areaFit < best.areaFit - EPS) ||
+            (Math.abs(shortFit - best.shortFit) <= EPS && Math.abs(longFit - best.longFit) <= EPS && Math.abs(areaFit - best.areaFit) <= EPS && piece.area > best.piece.area + EPS);
+        }
+
+        if (isBetter) {
           best = {
             pieceIndex: pi,
             piece,
@@ -164,18 +177,20 @@ function sortPiecesByMode(pieces, mode) {
   return ranked;
 }
 
-function packWithOrder(basePieces, sheetLengthMm, sheetWidthMm, kerfMm, sortMode) {
-  const binW = sheetLengthMm + kerfMm;
-  const binH = sheetWidthMm + kerfMm;
+function packWithOrder(basePieces, sheetLengthMm, sheetWidthMm, kerfMm, sortMode, cutPriority = "optimal", edgeTrimMm = 0) {
+  const usableL = Math.max(0, sheetLengthMm - 2 * edgeTrimMm);
+  const usableW = Math.max(0, sheetWidthMm - 2 * edgeTrimMm);
+  const binW = usableL + kerfMm;
+  const binH = usableW + kerfMm;
   const pieces = sortPiecesByMode(basePieces, sortMode);
   const sheets = [];
 
   while (pieces.length > 0) {
-    let freeRects = [{ x: 0, y: 0, w: binW, h: binH }];
+    let freeRects = [{ x: edgeTrimMm, y: edgeTrimMm, w: binW, h: binH }];
     const items = [];
 
     while (pieces.length > 0) {
-      const choice = pickBestPlacement(freeRects, pieces);
+      const choice = pickBestPlacement(freeRects, pieces, cutPriority);
       if (!choice) break;
 
       const used = { x: choice.x, y: choice.y, w: choice.w, h: choice.h };
@@ -191,6 +206,7 @@ function packWithOrder(basePieces, sheetLengthMm, sheetWidthMm, kerfMm, sortMode
         sizeLabel: choice.piece.sizeLabel,
         cutKey: choice.piece.cutKey,
         rotated: choice.rotated,
+        allowRotation: choice.piece.allowRotation,
       });
 
       pieces.splice(choice.pieceIndex, 1);
@@ -200,21 +216,36 @@ function packWithOrder(basePieces, sheetLengthMm, sheetWidthMm, kerfMm, sortMode
       return { sheets: [], feasible: false };
     }
 
-    sheets.push({ items, sheetNo: sheets.length + 1 });
+    const offcuts = freeRects
+      .map((fr) => ({
+        x: fr.x,
+        y: fr.y,
+        w: Math.max(0, fr.w - kerfMm),
+        h: Math.max(0, fr.h - kerfMm),
+      }))
+      .filter((r) => r.w > 1 && r.h > 1);
+
+    sheets.push({ items, offcuts, sheetNo: sheets.length + 1 });
   }
 
   return { sheets, feasible: true };
 }
 
-export function buildPackedSheetsForScenario(scenario, kerfMm) {
+export function buildPackedSheetsForScenario(scenario, kerfMm, options = {}) {
   const sheetLengthMm = Number(scenario?.sheetLengthMm || 0);
   const sheetWidthMm = Number(scenario?.sheetWidthMm || 0);
   if (sheetLengthMm <= 0 || sheetWidthMm <= 0) {
     return { sheets: [], feasible: false };
   }
 
-  const paddedSheetL = sheetLengthMm + kerfMm;
-  const paddedSheetW = sheetWidthMm + kerfMm;
+  const considerGrain = Boolean(options?.considerGrain);
+  const cutPriority = options?.cutPriority || "optimal";
+  const edgeTrimMm = Math.max(0, Number(options?.edgeTrimMm || 0));
+
+  const usableL = Math.max(0, sheetLengthMm - 2 * edgeTrimMm);
+  const usableW = Math.max(0, sheetWidthMm - 2 * edgeTrimMm);
+  const paddedSheetL = usableL + kerfMm;
+  const paddedSheetW = usableW + kerfMm;
   const pieces = [];
 
   const perCut = Array.isArray(scenario?.perCut) ? scenario.perCut : [];
@@ -222,10 +253,13 @@ export function buildPackedSheetsForScenario(scenario, kerfMm) {
     const quantity = Number(cut?.quantity || 0);
     if (!Number.isInteger(quantity) || quantity <= 0) return;
 
+    const allowRotation =
+      cut?.allowRotation !== undefined ? Boolean(cut.allowRotation) : !considerGrain;
+
     const baseW = Number(cut?.cutLengthMm || 0) + kerfMm;
     const baseH = Number(cut?.cutWidthMm || 0) + kerfMm;
     const fitsNormal = baseW <= paddedSheetL + EPS && baseH <= paddedSheetW + EPS;
-    const fitsRotated = baseH <= paddedSheetL + EPS && baseW <= paddedSheetW + EPS;
+    const fitsRotated = allowRotation && baseH <= paddedSheetL + EPS && baseW <= paddedSheetW + EPS;
     if (!fitsNormal && !fitsRotated) return;
 
     const color = CUT_PALETTE[ci % CUT_PALETTE.length];
@@ -241,17 +275,31 @@ export function buildPackedSheetsForScenario(scenario, kerfMm) {
         name: cut.name,
         sizeLabel: cut.sizeLabel,
         cutKey,
+        allowRotation,
       });
     }
   });
 
   if (!pieces.length) return { sheets: [], feasible: true };
 
-  const runs = ["area", "height", "width"];
+  const runs =
+    cutPriority === "horizontal"
+      ? ["height", "area", "width"]
+      : cutPriority === "vertical"
+        ? ["width", "area", "height"]
+        : ["area", "height", "width"];
   let best = null;
 
   for (let i = 0; i < runs.length; i += 1) {
-    const packed = packWithOrder(pieces, sheetLengthMm, sheetWidthMm, kerfMm, runs[i]);
+    const packed = packWithOrder(
+      pieces,
+      sheetLengthMm,
+      sheetWidthMm,
+      kerfMm,
+      runs[i],
+      cutPriority,
+      edgeTrimMm
+    );
     if (!packed.feasible) continue;
 
     if (

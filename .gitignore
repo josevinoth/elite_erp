@@ -23,9 +23,6 @@ erp/erp_app/migrations/*.py
 
 # ── Local DB backups / dumps ────────────────────────────────────────
 /erp/erp_app/sub_db/*.backup
-/erp/erp_app/sub_db/*.sql
-/erp/erp_app/sub_db/*.partial
-/erp/erp_app/sub_db/*.lock
 
 # ── Virtual environment ──────────────────────────────────────────────
 .venv/

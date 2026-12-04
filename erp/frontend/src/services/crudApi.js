@@ -1200,6 +1200,58 @@ export async function deleteItemCodeName(id) {
   return parseJson(res);
 }
 
+export async function changeItemCodeNameLce(id, payload) {
+  const headers = await csrfHeaders();
+  const res = await fetch(`/api/item-code-names/${id}/change-lce/`, {
+    method: "POST",
+    credentials: "include",
+    headers,
+    body: JSON.stringify(payload || {}),
+  });
+  return parseJson(res);
+}
+
+export async function checkProjectCostingLceUpdates(id) {
+  const res = await fetch(`/api/project-costing/${id}/check-lce-updates/`, { credentials: "include" });
+  return parseJson(res);
+}
+
+export async function applyProjectCostingLceUpdates(id) {
+  const headers = await csrfHeaders();
+  const res = await fetch(`/api/project-costing/${id}/apply-lce-updates/`, {
+    method: "POST",
+    credentials: "include",
+    headers,
+    body: JSON.stringify({}),
+  });
+  return parseJson(res);
+}
+
+export async function checkProjectQuotationLceUpdates(id) {
+  const res = await fetch(`/api/project-quotation/${id}/check-lce-updates/`, { credentials: "include" });
+  return parseJson(res);
+}
+
+export async function applyProjectQuotationLceUpdates(id) {
+  const headers = await csrfHeaders();
+  const res = await fetch(`/api/project-quotation/${id}/apply-lce-updates/`, {
+    method: "POST",
+    credentials: "include",
+    headers,
+    body: JSON.stringify({}),
+  });
+  return parseJson(res);
+}
+
+export async function getAuditHistory(modelName, objectId) {
+  const qs = new URLSearchParams({
+    model: String(modelName || ""),
+    object_id: String(objectId ?? ""),
+  });
+  const res = await fetch(`/api/audit-history/?${qs.toString()}`, { credentials: "include" });
+  return parseJson(res);
+}
+
 export async function listLabFurnitureItems() {
   const res = await fetch("/api/lab-furniture-items/", { credentials: "include" });
   return parseJson(res);

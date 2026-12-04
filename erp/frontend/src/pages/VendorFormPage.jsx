@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { BsPencilSquare, BsPlusCircleFill } from "react-icons/bs";
+import PageLoader from "../components/PageLoader";
+import { BsClockHistory, BsPencilSquare, BsPlusCircleFill } from "react-icons/bs";
+import HistoryModal from "../components/HistoryModal";
 import { createVendor, getVendor, listVendors, updateVendor } from "../services/crudApi";
 import { getSessionUser } from "../services/sessionUser";
 import "../styles/Vendor.css";
@@ -24,6 +26,7 @@ function VendorFormPage() {
   const [vendors, setVendors] = useState([]);
   const [loading, setLoading] = useState(isEditMode);
   const [saving, setSaving] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -132,28 +135,12 @@ function VendorFormPage() {
       setError("Vendor name is required.");
       return;
     }
-    if (!payload.contact_person) {
-      setError("Contact person is required.");
-      return;
-    }
-    if (!payload.phone_number) {
-      setError("Phone number is required.");
-      return;
-    }
-    if (!/^\d+$/.test(payload.phone_number)) {
+    if (payload.phone_number && !/^\d+$/.test(payload.phone_number)) {
       setError("Phone number must contain numbers only.");
       return;
     }
-    if (!payload.email_id) {
-      setError("Email is required.");
-      return;
-    }
-    if (!payload.email_id.includes("@")) {
+    if (payload.email_id && !payload.email_id.includes("@")) {
       setError("Email must contain '@'.");
-      return;
-    }
-    if (!payload.address) {
-      setError("Address is required.");
       return;
     }
     if (duplicateNameExists) {
@@ -187,15 +174,26 @@ function VendorFormPage() {
               Add/Edit Vendors
             </h2>
             {isEditMode ? (
-              <span className="vendor-card__badge">
-                <BsPencilSquare aria-hidden="true" /> Editing #{id}
-              </span>
+              <div style={{ display: "inline-flex", alignItems: "center", gap: "0.5rem" }}>
+                <button
+                  type="button"
+                  className="users-action users-action--history"
+                  style={{ width: "auto", padding: "0 0.65rem", gap: "0.35rem", fontSize: "0.8rem", fontWeight: 600 }}
+                  onClick={() => setHistoryOpen(true)}
+                  title="View Vendor Change History"
+                >
+                  <BsClockHistory aria-hidden="true" />
+                  <span>History</span>
+                </button>
+                <span className="vendor-card__badge">
+                  <BsPencilSquare aria-hidden="true" /> Editing #{id}
+                </span>
+              </div>
             ) : null}
           </div>
 
           <div className="vendor-card__body">
-            {loading ? <p className="users-status">Loading vendor details...</p> : null}
-            {error ? <p className="users-status users-status--error">{error}</p> : null}
+            {loading ? <PageLoader label="Loading..." /> : null}
             {duplicateNameExists ? (
               <p className="users-status users-status--warning">Vendor name already exists.</p>
             ) : null}
@@ -222,7 +220,7 @@ function VendorFormPage() {
 
                 <div className="vendor-form__field-row">
                   <label htmlFor="contact_person" className="vendor-form__label">
-                    Contact Person <span className="vendor-form__required">*</span>
+                    Contact Person
                   </label>
                   <div className="vendor-form__control">
                     <input
@@ -231,15 +229,14 @@ function VendorFormPage() {
                       className="auth-input"
                       value={form.contact_person}
                       onChange={onChange}
-                      required
-                      placeholder="Enter contact person"
+                      placeholder="Enter contact person (optional)"
                     />
                   </div>
                 </div>
 
                 <div className="vendor-form__field-row">
                   <label htmlFor="phone_number" className="vendor-form__label">
-                    Phone Number <span className="vendor-form__required">*</span>
+                    Phone Number
                   </label>
                   <div className="vendor-form__control">
                     <input
@@ -254,15 +251,14 @@ function VendorFormPage() {
                       onChange={onChange}
                       onKeyDown={onPhoneKeyDown}
                       onPaste={onPhonePaste}
-                      required
-                      placeholder="Enter numbers only"
+                      placeholder="Enter numbers only (optional)"
                     />
                   </div>
                 </div>
 
                 <div className="vendor-form__field-row">
                   <label htmlFor="email_id" className="vendor-form__label">
-                    Email <span className="vendor-form__required">*</span>
+                    Email
                   </label>
                   <div className="vendor-form__control">
                     <input
@@ -272,15 +268,14 @@ function VendorFormPage() {
                       className="auth-input"
                       value={form.email_id}
                       onChange={onChange}
-                      required
-                      placeholder="Enter email address"
+                      placeholder="Enter email address (optional)"
                     />
                   </div>
                 </div>
 
                 <div className="vendor-form__field-row vendor-form__field-row--textarea">
                   <label htmlFor="address" className="vendor-form__label">
-                    Address <span className="vendor-form__required">*</span>
+                    Address
                   </label>
                   <div className="vendor-form__control">
                     <textarea
@@ -290,13 +285,12 @@ function VendorFormPage() {
                       className="auth-input vendor-form__textarea"
                       value={form.address}
                       onChange={onChange}
-                      required
-                      placeholder="Enter address"
+                      placeholder="Enter address (optional)"
                     />
                   </div>
                 </div>
 
-                <div className="vendor-form__actions">
+                <div className="vendor-form__actions" style={{ alignItems: "center", flexWrap: "wrap", gap: "0.75rem" }}>
                   <button type="submit" className="crud-add-btn" disabled={saving}>
                     <BsPlusCircleFill aria-hidden="true" />
                     <span>
@@ -314,12 +308,20 @@ function VendorFormPage() {
                   >
                     Cancel
                   </button>
+                  {error ? <span className="users-status users-status--error" style={{ margin: 0, flex: "1 1 220px" }}>{error}</span> : null}
                 </div>
               </form>
             ) : null}
           </div>
         </div>
       </div>
+      <HistoryModal
+        open={historyOpen}
+        modelName="Vendor"
+        objectId={id}
+        recordLabel={name || `#${id}`}
+        onClose={() => setHistoryOpen(false)}
+      />
     </section>
   );
 }
