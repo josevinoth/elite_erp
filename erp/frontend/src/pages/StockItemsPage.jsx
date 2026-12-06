@@ -8,12 +8,14 @@ import {
   changeItemCodeNameLce,
   checkLabFurnitureItemDownstream,
   createLabFurnitureItem,
+  createLabFurnitureItemCategory,
   deleteLabFurnitureItem,
   listLabFurnitureItemCategories,
   listLabFurnitureItems,
   listUoms,
   listItemTypes,
   updateLabFurnitureItem,
+  updateLabFurnitureItemCategory,
 } from "../services/crudApi";
 
 const PROCUREMENT_CLASSIFICATION_OPTIONS = [
@@ -295,6 +297,18 @@ function StockItemsPage() {
         ...FIELDS[0],
         options: categoryOptions,
         isClearable: false,
+        onAppend: async (newName) => {
+          const data = await createLabFurnitureItemCategory({ name: newName });
+          const created = data?.item_category;
+          await loadCategories();
+          return created?.id ? String(created.id) : "";
+        },
+        onEditOption: async (categoryId, newName) => {
+          await updateLabFurnitureItemCategory(categoryId, { name: newName });
+          await loadCategories();
+          setRefreshKey((k) => k + 1);
+          return String(categoryId);
+        },
       },
       FIELDS[1],
       FIELDS[2],

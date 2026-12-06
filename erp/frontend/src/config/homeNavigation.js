@@ -47,11 +47,6 @@ export const homeNavItems = [
         icon: "stockPlanning",
       },
       {
-        label: "Project Costing",
-        to: "/projects/project-costing",
-        icon: "projectCosting",
-      },
-      {
         label: "Project Templates",
         to: "/project-templates",
         icon: "projectTemplates",
