@@ -21,6 +21,13 @@ class LCAChargeTypeOption(models.Model):
 
 
 class LandingCostActuals(models.Model):
+    vendor_detail = models.ForeignKey(
+        "erp_app.StockPurchaseVendorDetail",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="lca_records",
+    )
     ex_works_material_cost = models.DecimalField(max_digits=14, decimal_places=3, default=0)
     packing_charges = models.DecimalField(max_digits=14, decimal_places=3, default=0)
     documentation = models.DecimalField(max_digits=14, decimal_places=3, default=0)

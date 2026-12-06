@@ -107,13 +107,6 @@ function HomeLayout({ currentUser }) {
       theme: "violet",
     },
     {
-      title: "Item Costing",
-      stat: "Costing records and totals",
-      to: "/item-costing",
-      icon: BsBarChartFill,
-      theme: "teal",
-    },
-    {
       title: "Stock Planning",
       stat: stockPlanningCount > 0 ? `${stockPlanningCount} items to plan` : "No pending planning items",
       to: "/stock-planning",
@@ -121,7 +114,7 @@ function HomeLayout({ currentUser }) {
       badge: stockPlanningCount,
       theme: "amber",
     },
-    { title: "Vendors", stat: "Supplier directory", to: "/vendors", icon: BsBuildingFill, theme: "rose" },
+    { title: "Suppliers", stat: "Supplier directory", to: "/vendors", icon: BsBuildingFill, theme: "rose" },
     { title: "Customer Master", stat: "Customer directory", to: "/customers", icon: BsPersonBadge, theme: "blue" },
     ...(isSuperAdmin || isAdmin
       ? [

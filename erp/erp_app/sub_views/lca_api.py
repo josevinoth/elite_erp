@@ -119,9 +119,9 @@ def _serialize_purchase_item(item):
         "unit_price": str(item.unit_price),
         "total_price": str(item.total_price),
         "tax": str(tax_val),
-        "total_after_tax": str(round(total_after_tax, 2)),
-        "price_after_tax_per_unit": str(round(price_after_tax_per_unit, 2)),
-        "lca_cost": str(getattr(item, "lca_cost", 0)),
+        "total_after_tax": f"{round(total_after_tax, 3):.3f}",
+        "price_after_tax_per_unit": f"{round(price_after_tax_per_unit, 3):.3f}",
+        "lca_cost": f"{Decimal(str(getattr(item, 'lca_cost', 0) or 0)):.3f}",
         "lca_actuals_id": getattr(item, "lca_actuals_id", None),
     }
 
@@ -231,6 +231,16 @@ def _replace_balance_settlements(actuals, settlements_payload):
         LCABalanceSettlement.objects.bulk_create(settlement_rows)
 
 
+DEFAULT_FIELD_VALUES = {
+    "bank_exchange_rate": Decimal("1"),
+    "bank_exchange_rate_balance": Decimal("1"),
+    "oman_customs_boe_charge_omr": Decimal("15"),
+    "rop_customs_inspection_charge": Decimal("20"),
+    "unloading_charge_muscat_stores_1": Decimal("20"),
+    "unloading_charge_muscat_stores_2": Decimal("20"),
+}
+
+
 def _calculate_totals(values):
     values["total_supplier_price"] = (
         values["ex_works_material_cost"]
@@ -244,8 +254,13 @@ def _calculate_totals(values):
 
     values["advance_payment_value_omr"] = values["advance_payment_value"] * values["bank_exchange_rate"]
     values["balance_payment_value"] = values["total_supplier_price"] - values["advance_payment_value"]
-    values["balance_payment_value_omr"] = values["balance_payment_value"] * values.get("bank_exchange_rate_balance", Decimal("0"))
+    values["balance_payment_value_omr"] = values["balance_payment_value"] * values.get("bank_exchange_rate_balance", Decimal("1"))
     values["total_supplier_price_omr"] = values["advance_payment_value_omr"] + values["balance_payment_value_omr"]
+    values["customs_duty_omr"] = (
+        (values["total_supplier_price_omr"] + values["freight_charge"])
+        * Decimal("1.01")
+        * Decimal("0.05")
+    )
 
     values["total"] = (
         values["total_supplier_price_omr"]
@@ -265,9 +280,12 @@ def _calculate_totals(values):
 def _serialize(obj):
     linked_items = list(
         StockPurchaseItem.objects.filter(lca_actuals=obj).select_related(
-            "vendor_detail", "item_category", "item_code"
+            "vendor_detail", "vendor_detail__vendor", "item_category", "item_code"
         )
     )
+    vd = getattr(obj, "vendor_detail", None)
+    if not vd and linked_items:
+        vd = linked_items[0].vendor_detail
     ex_works_total = Decimal(str(obj.ex_works_material_cost or 0))
     total_value = Decimal(str(obj.total or 0))
     cost_factor = (total_value / ex_works_total) if ex_works_total else Decimal("0")
@@ -277,6 +295,15 @@ def _serialize(obj):
     return {
         "id": obj.id,
         "lca_id": f"LCA_{obj.id:03d}",
+        "vendor_detail_id": vd.id if vd else None,
+        "purchase_number": f"SPV{vd.id:04d}" if vd else "",
+        "vendor_id": vd.vendor_id if vd else None,
+        "vendor_name": vd.vendor.vendor_name if (vd and vd.vendor) else "",
+        "invoice_number": vd.invoice_number if vd else "",
+        "invoice_date": vd.invoice_date.isoformat() if (vd and vd.invoice_date) else "",
+        "purchase_order_id": vd.purchase_order_id if vd else None,
+        "status_id": vd.status_id if vd else None,
+        "notes": vd.notes if vd else "",
         "linked_item_ids": [i.id for i in linked_items],
         "purchase_items": [_serialize_purchase_item(i) for i in linked_items],
         "ex_works_material_cost": str(obj.ex_works_material_cost),
@@ -334,14 +361,22 @@ def _clean_user_display(val):
 
 
 def _serialize_list_row(obj):
+    linked_items = list(obj.linked_items.all())
+    vd = getattr(obj, "vendor_detail", None)
+    if not vd and linked_items:
+        vd = linked_items[0].vendor_detail
     return {
         "id": obj.id,
         "lca_id": f"LCA_{obj.id:03d}",
+        "vendor_detail_id": vd.id if vd else None,
+        "purchase_number": f"SPV{vd.id:04d}" if vd else "",
+        "vendor_name": vd.vendor.vendor_name if (vd and vd.vendor) else "",
+        "invoice_number": vd.invoice_number if vd else "",
+        "items_count": len(linked_items),
         "total_supplier_price": str(obj.total_supplier_price),
         "total_supplier_price_omr": str(obj.total_supplier_price_omr),
         "total": str(obj.total),
         "updated_by": _clean_user_display(obj.created_by),
-        "updated_by": obj.created_by or "",
         "updated_at": obj.updated_at.isoformat() if obj.updated_at else "",
         "updated_on": obj.updated_at.strftime("%Y-%m-%d %H:%M:%S") if obj.updated_at else "",
     }
@@ -365,16 +400,28 @@ def lca_actuals_meta_api_view(request):
     stock_purchases = []
     for sp in StockPurchaseVendorDetail.objects.select_related("vendor").prefetch_related("items").order_by("-id"):
         sp_items = list(sp.items.all())
-        if sp_items and all(
+        if not sp_items:
+            continue
+        is_linked_to_other_lca = any(
             getattr(it, "lca_actuals_id", None) is not None
             and (not lca_id or str(it.lca_actuals_id) != lca_id)
             for it in sp_items
-        ):
+        )
+        if is_linked_to_other_lca:
             continue
         invoice = sp.invoice_number
         sp_num = f"SPV{sp.pk:04d}"
+        vendor_name = sp.vendor.vendor_name if getattr(sp, "vendor", None) else ""
         label = f"{sp_num} | Invoice: {invoice}" if invoice else sp_num
-        stock_purchases.append({"id": sp.id, "label": label, "invoice_number": invoice, "purchase_number": sp_num})
+        if vendor_name:
+            label = f"{label} | {vendor_name}"
+        stock_purchases.append({
+            "id": sp.id,
+            "label": label,
+            "invoice_number": invoice,
+            "purchase_number": sp_num,
+            "vendor_name": vendor_name,
+        })
     return JsonResponse({"charge_types": charge_types, "currencies": currencies, "stock_purchases": stock_purchases})
 
 
@@ -417,7 +464,11 @@ def list_lca_actuals_api_view(request):
     if not_allowed:
         return not_allowed
 
-    rows = LandingCostActuals.objects.order_by("-updated_at", "-id")
+    rows = (
+        LandingCostActuals.objects.select_related("vendor_detail", "vendor_detail__vendor")
+        .prefetch_related("linked_items__vendor_detail__vendor")
+        .order_by("-updated_at", "-id")
+    )
     return JsonResponse({"lca_actuals": [_serialize_list_row(row) for row in rows]})
 
 
@@ -429,19 +480,31 @@ def create_lca_actuals_api_view(request):
         return not_allowed
 
     payload = _read_json(request)
-    values = {field: _to_decimal(payload.get(field), Decimal("0")) for field in EDITABLE_FIELDS}
+    values = {
+        field: _to_decimal(payload.get(field), DEFAULT_FIELD_VALUES.get(field, Decimal("0")))
+        for field in EDITABLE_FIELDS
+    }
     text_values = {field: normalize_text(payload.get(field, "")) for field in TEXT_FIELDS}
     foreign_currency = _to_currency(payload.get("foreign_currency_id"))
+
+    vendor_detail = None
+    raw_vd_id = payload.get("vendor_detail_id")
+    if str(raw_vd_id or "").isdigit():
+        vendor_detail = StockPurchaseVendorDetail.objects.filter(pk=int(raw_vd_id)).first()
 
     user_val = payload.get("created_by")
     if isinstance(user_val, dict):
         user_val = user_val.get("username") or request.user.username
     actuals = LandingCostActuals(
+        vendor_detail=vendor_detail,
         created_by=normalize_text(user_val or request.user.username),
         foreign_currency=foreign_currency,
     )
     item_ids = [int(i) for i in (payload.get("item_ids") or []) if str(i).isdigit()]
-    values["ex_works_material_cost"] = _sum_item_total_price(item_ids)
+    if not item_ids and vendor_detail:
+        item_ids = list(StockPurchaseItem.objects.filter(vendor_detail=vendor_detail).values_list("id", flat=True))
+    if item_ids:
+        values["ex_works_material_cost"] = _sum_item_total_price(item_ids)
     values = _calculate_totals(values)
     for field in EDITABLE_FIELDS:
         setattr(actuals, field, values[field])
@@ -457,6 +520,11 @@ def create_lca_actuals_api_view(request):
 
     if item_ids:
         _link_items_to_actuals(actuals, item_ids)
+        if not actuals.vendor_detail_id:
+            first_item = StockPurchaseItem.objects.filter(id__in=item_ids, vendor_detail__isnull=False).first()
+            if first_item:
+                actuals.vendor_detail_id = first_item.vendor_detail_id
+                actuals.save(update_fields=["vendor_detail"])
     _replace_balance_settlements(actuals, payload.get("balance_settlements") or [])
 
     return JsonResponse({"success": True, "lca_actuals": _serialize(actuals)}, status=201)
@@ -483,11 +551,19 @@ def lca_actuals_record_api_view(request, lca_id):
 
     payload = _read_json(request)
     values = {field: _to_decimal(payload.get(field, getattr(actuals, field)), Decimal("0")) for field in EDITABLE_FIELDS}
+    if "vendor_detail_id" in payload:
+        raw_vd_id = payload.get("vendor_detail_id")
+        if str(raw_vd_id or "").isdigit():
+            actuals.vendor_detail = StockPurchaseVendorDetail.objects.filter(pk=int(raw_vd_id)).first()
+        elif raw_vd_id in (None, ""):
+            actuals.vendor_detail = None
+
     if "item_ids" in payload:
         item_ids = [int(i) for i in (payload.get("item_ids") or []) if str(i).isdigit()]
     else:
         item_ids = list(StockPurchaseItem.objects.filter(lca_actuals=actuals).values_list("id", flat=True))
-    values["ex_works_material_cost"] = _sum_item_total_price(item_ids)
+    if item_ids:
+        values["ex_works_material_cost"] = _sum_item_total_price(item_ids)
     values = _calculate_totals(values)
     text_values = {field: normalize_text(payload.get(field, getattr(actuals, field, ""))) for field in TEXT_FIELDS}
     if "foreign_currency_id" in payload:

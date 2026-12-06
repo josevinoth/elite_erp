@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import CrudPage from "../components/CrudPage";
+import ConfirmPopupModal from "../components/ConfirmPopupModal";
 import TotalReqdProjectsModal from "../components/TotalReqdProjectsModal";
 import OrderedQtyPosModal from "../components/OrderedQtyPosModal";
 import ConsumedQtyProjectsModal from "../components/ConsumedQtyProjectsModal";
 import {
+  changeItemCodeNameLce,
+  checkLabFurnitureItemDownstream,
   createLabFurnitureItem,
   deleteLabFurnitureItem,
-  listItemCodeNames,
   listLabFurnitureItemCategories,
   listLabFurnitureItems,
   listUoms,
@@ -34,6 +36,12 @@ const COLUMNS = [
     width: "320px",
     minWidth: "300px",
   },
+  {
+    key: "active_lce_cost",
+    label: "LCE Cost (OMR)",
+    width: "225px",
+    minWidth: "205px",
+  },
   { key: "uom", label: "UOM", width: "90px", minWidth: "80px" },
   { key: "physical_qty", label: "Physical Qty", align: "right", width: "80px", minWidth: "70px" },
   { key: "ordered_qty", label: "Ordered Qty", align: "right", width: "80px", minWidth: "70px" },
@@ -50,10 +58,22 @@ const COLUMNS = [
 
 const FIELDS = [
   {
-    key: "item_code_ref_id",
-    label: "Item Code _ Item Category _ Item Name",
+    key: "item_category_id",
+    label: "Item Category",
     required: true,
-    placeholder: "Search & select Item Code _ Category _ Name...",
+    placeholder: "Select Item Category",
+  },
+  {
+    key: "item_name",
+    label: "Item Name",
+    required: true,
+    placeholder: "Enter item name",
+  },
+  {
+    key: "item_code",
+    label: "Item Code",
+    required: true,
+    placeholder: "Enter item code (e.g. 11000)",
   },
   {
     key: "procurement_classification",
@@ -115,9 +135,6 @@ function withQuantityDefaults(row = {}) {
   const cat = (next.item_category || "").trim();
   const name = (next.item_name || "").trim();
   next.combined_item = [code, cat, name].filter(Boolean).join(" _ ") || "—";
-  if (!next.item_code_ref_id && next.item_name_ref_id) {
-    next.item_code_ref_id = next.item_name_ref_id;
-  }
   return next;
 }
 
@@ -125,10 +142,76 @@ function StockItemsPage() {
   const [selectedRequestedItem, setSelectedRequestedItem] = useState(null);
   const [selectedOrderedItem, setSelectedOrderedItem] = useState(null);
   const [selectedConsumedItem, setSelectedConsumedItem] = useState(null);
+  const [refreshKey, setRefreshKey] = useState(0);
+  const [lceChangeModal, setLceChangeModal] = useState({
+    open: false,
+    item: null,
+    lceId: "",
+    lceCost: "",
+    oldLceCost: "",
+    wipReferences: [],
+    saving: false,
+  });
   const [categoryOptions, setCategoryOptions] = useState([]);
-  const [itemCodeOptions, setItemCodeOptions] = useState([]);
   const [uomOptions, setUomOptions] = useState([]);
   const [itemTypeOptions, setItemTypeOptions] = useState([]);
+
+  const handleLceDropdownChange = useCallback(async (row, selectedLceId) => {
+    const itemId = row?.id;
+    if (!itemId) return;
+    const opts = Array.isArray(row?.lce_options) ? row.lce_options : [];
+    const chosen = opts.find((o) => String(o.lce_id) === String(selectedLceId));
+    if (!chosen) return;
+
+    try {
+      const resp = await changeItemCodeNameLce(itemId, {
+        lce_estimate_id: chosen.lce_id,
+        lce_cost: chosen.lce_cost,
+        apply_to_wip: null,
+      });
+      if (resp?.requires_confirmation) {
+        setLceChangeModal({
+          open: true,
+          item: row,
+          lceId: chosen.lce_id,
+          lceCost: resp.new_lce_cost || chosen.lce_cost,
+          oldLceCost: resp.old_lce_cost || row.active_lce_cost || "0.000",
+          wipReferences: Array.isArray(resp.wip_references) ? resp.wip_references : [],
+          saving: false,
+        });
+        return;
+      }
+      setRefreshKey((k) => k + 1);
+    } catch (err) {
+      window.alert(err?.message || "Unable to update LCE cost for this item.");
+    }
+  }, []);
+
+  const handleConfirmLceChange = useCallback(async (applyToWip) => {
+    const itemId = lceChangeModal.item?.id;
+    if (!itemId) return;
+    setLceChangeModal((prev) => ({ ...prev, saving: true }));
+    try {
+      await changeItemCodeNameLce(itemId, {
+        lce_estimate_id: lceChangeModal.lceId,
+        lce_cost: lceChangeModal.lceCost,
+        apply_to_wip: applyToWip,
+      });
+      setLceChangeModal({
+        open: false,
+        item: null,
+        lceId: "",
+        lceCost: "",
+        oldLceCost: "",
+        wipReferences: [],
+        saving: false,
+      });
+      setRefreshKey((k) => k + 1);
+    } catch (err) {
+      setLceChangeModal((prev) => ({ ...prev, saving: false }));
+      window.alert(err?.message || "Unable to apply LCE change.");
+    }
+  }, [lceChangeModal]);
 
   const loadCategories = useCallback(async () => {
     const data = await listLabFurnitureItemCategories();
@@ -140,29 +223,6 @@ function StockItemsPage() {
       : [];
     setCategoryOptions(categories);
     return categories;
-  }, []);
-
-  const loadItemCodeNames = useCallback(async () => {
-    const data = await listItemCodeNames();
-    const rows = Array.isArray(data.item_code_names) ? data.item_code_names : [];
-    const options = rows.map((itemCodeName) => {
-      const category = itemCodeName.item_category || "";
-      const label = category
-        ? `${itemCodeName.item_code} _ ${category} _ ${itemCodeName.item_name}`
-        : `${itemCodeName.item_code} _ ${itemCodeName.item_name}`;
-      return {
-        value: String(itemCodeName.id),
-        label,
-        itemCode: itemCodeName.item_code,
-        itemName: itemCodeName.item_name,
-        itemCategory: category,
-        itemCategoryId: itemCodeName.item_category_id == null ? "" : String(itemCodeName.item_category_id),
-        procurementClassification: itemCodeName.procurement_classification || "",
-        businessCriticality: itemCodeName.business_criticality || "",
-      };
-    });
-    setItemCodeOptions(options);
-    return options;
   }, []);
 
   const loadUoms = useCallback(async () => {
@@ -188,45 +248,29 @@ function StockItemsPage() {
   }, []);
 
   useEffect(() => {
-    Promise.all([loadCategories(), loadItemCodeNames(), loadUoms(), loadItemTypes()]).catch(() => {
+    Promise.all([loadCategories(), loadUoms(), loadItemTypes()]).catch(() => {
       setCategoryOptions([]);
-      setItemCodeOptions([]);
       setUomOptions([]);
       setItemTypeOptions([]);
     });
-  }, [loadCategories, loadItemCodeNames, loadUoms, loadItemTypes]);
+  }, [loadCategories, loadUoms, loadItemTypes]);
 
   const fetchFn = useCallback(async () => {
     const data = await listLabFurnitureItems();
     const rows = Array.isArray(data.lab_furniture_items) ? data.lab_furniture_items : [];
-    return rows.map(withQuantityDefaults);
+    return rows
+      .map(withQuantityDefaults)
+      .sort((a, b) =>
+        String(a.combined_item || "").localeCompare(String(b.combined_item || ""), undefined, {
+          numeric: true,
+          sensitivity: "base",
+        })
+      );
   }, []);
 
   const enrichPayload = useCallback(
-    (payload) => {
-      const next = { ...payload };
-      const selected = itemCodeOptions.find(
-        (opt) =>
-          String(opt.value) === String(payload.item_code_ref_id || "") ||
-          String(opt.itemCode || "").trim().toLowerCase() === String(payload.item_code_ref_id || "").trim().toLowerCase()
-      );
-      if (selected) {
-        next.item_code_ref_id = selected.value;
-        next.item_name_ref_id = selected.value;
-        next.item_code = selected.itemCode;
-        next.item_name = selected.itemName;
-        next.item_category_id = selected.itemCategoryId;
-        next.item_category = selected.itemCategory;
-        if (!next.procurement_classification && selected.procurementClassification) {
-          next.procurement_classification = selected.procurementClassification;
-        }
-        if (!next.business_criticality && selected.businessCriticality) {
-          next.business_criticality = selected.businessCriticality;
-        }
-      }
-      return withQuantityDefaults(next);
-    },
-    [itemCodeOptions]
+    (payload) => withQuantityDefaults({ ...payload }),
+    []
   );
 
   const createFn = useCallback(
@@ -249,61 +293,30 @@ function StockItemsPage() {
     () => [
       {
         ...FIELDS[0],
-        options: itemCodeOptions,
-        filterOption: (candidate, input) => {
-          if (!input || !input.trim()) return true;
-          const terms = input.toLowerCase().trim().split(/\s+/).filter(Boolean);
-          const text = [
-            candidate.label,
-            candidate.data?.itemCode,
-            candidate.data?.itemCategory,
-            candidate.data?.itemName,
-          ]
-            .filter(Boolean)
-            .join(" ")
-            .toLowerCase();
-          return terms.every((t) => text.includes(t));
-        },
-        placeholder: "Search & select Item Code _ Category _ Name...",
-        isClearable: true,
-        getEditValue: (row) => row.item_code_ref_id || row.item_name_ref_id || row.item_code || "",
+        options: categoryOptions,
+        isClearable: false,
       },
       FIELDS[1],
       FIELDS[2],
+      FIELDS[3],
+      FIELDS[4],
       {
-        ...FIELDS[3],
+        ...FIELDS[5],
         options: itemTypeOptions,
         isClearable: false,
       },
       {
-        ...FIELDS[4],
+        ...FIELDS[6],
         options: uomOptions,
         isClearable: false,
       },
-      ...FIELDS.slice(5),
+      ...FIELDS.slice(7),
     ],
-    [itemCodeOptions, itemTypeOptions, uomOptions]
+    [categoryOptions, itemTypeOptions, uomOptions]
   );
 
   const computeValues = useCallback(
     (changedKey, _changedValue, allValues) => {
-      if (changedKey === "item_code_ref_id") {
-        const selected = itemCodeOptions.find(
-          (option) =>
-            String(option.value) === String(allValues.item_code_ref_id || "") ||
-            String(option.itemCode || "").trim().toLowerCase() === String(allValues.item_code_ref_id || "").trim().toLowerCase()
-        );
-        return {
-          item_code_ref_id: selected ? selected.value : "",
-          item_name_ref_id: selected ? selected.value : "",
-          item_code: selected?.itemCode || "",
-          item_name: selected?.itemName || "",
-          item_category_id: selected?.itemCategoryId || "",
-          item_category: selected?.itemCategory || "",
-          procurement_classification: selected?.procurementClassification || allValues.procurement_classification || "",
-          business_criticality: selected?.businessCriticality || allValues.business_criticality || "",
-        };
-      }
 
     if (["physical_qty", "ordered_qty", "total_reqd", "recommended_free_stock_qty"].includes(changedKey)) {
       const physicalQty = Number(allValues.physical_qty || 0);
@@ -337,7 +350,7 @@ function StockItemsPage() {
       * (Number.isFinite(width) ? width : 0)
       * (Number.isFinite(height) ? height : 0);
     return { volume: volume.toFixed(3) };
-  }, [itemCodeOptions]);
+  }, []);
 
   const columns = useMemo(() => {
     return COLUMNS.map((col) => {
@@ -383,6 +396,48 @@ function StockItemsPage() {
               >
                 <span>{val}</span>
                 {hasReq && <span style={{ fontSize: "0.75rem", opacity: 0.85 }}>📋</span>}
+              </button>
+            );
+          },
+        };
+      }
+      if (col.key === "physical_qty") {
+        return {
+          ...col,
+          align: "right",
+          render: (row) => {
+            const val = Number(row.physical_qty || 0);
+            const consumedVal = Number(row.consumed_qty || 0);
+            const hasPhysical = val > 0;
+            const isPartiallyConsumed = consumedVal > 0;
+            const bg = isPartiallyConsumed ? "#ffedd5" : "#ecfdf5";
+            const textColor = isPartiallyConsumed ? "#c2410c" : "#047857";
+            const borderColor = isPartiallyConsumed ? "#fdba74" : "#a7f3d0";
+            return (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setSelectedConsumedItem(row);
+                }}
+                style={{
+                  background: bg,
+                  color: textColor,
+                  border: `1px solid ${borderColor}`,
+                  borderRadius: "6px",
+                  padding: "2px 8px",
+                  fontWeight: 700,
+                  cursor: "pointer",
+                  fontSize: "0.82rem",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "4px",
+                  transition: "all 0.15s ease",
+                }}
+                title={`View allocated / consumed projects for ${row.item_code}`}
+              >
+                <span>{val}</span>
+                {(hasPhysical || isPartiallyConsumed) && <span style={{ fontSize: "0.75rem" }}>📋</span>}
               </button>
             );
           },
@@ -501,8 +556,65 @@ function StockItemsPage() {
           },
         };
       }
+      if (col.key === "active_lce_cost") {
+        return {
+          ...col,
+          render: (row) => {
+            const opts = Array.isArray(row?.lce_options) ? row.lce_options : [];
+            if (!opts.length) return "—";
+            const currentVal =
+              row.selected_lce_estimate_id != null
+                ? String(row.selected_lce_estimate_id)
+                : String(opts[0].lce_id);
+            return (
+              <select
+                className="auth-input"
+                style={{ padding: "0.25rem 0.45rem", fontSize: "0.82rem", minWidth: "185px" }}
+                value={currentVal}
+                onClick={(e) => e.stopPropagation()}
+                onChange={(e) => {
+                  e.stopPropagation();
+                  handleLceDropdownChange(row, e.target.value);
+                }}
+              >
+                {opts.map((opt) => (
+                  <option key={`lce-${row.id}-${opt.lce_id}`} value={String(opt.lce_id)}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            );
+          },
+        };
+      }
       return col;
     });
+  }, [handleLceDropdownChange]);
+
+  const checkDeleteAllowedFn = useCallback(async (row) => {
+    try {
+      const data = await checkLabFurnitureItemDownstream(row.id);
+      if (data?.has_downstream) {
+        return {
+          allowed: false,
+          title: "Cannot Delete Item",
+          type: "warning",
+          message: data.message || `Item "${row.item_code}" cannot be deleted because it is referenced downstream:`,
+          details: data.details || [],
+          cancelLabel: "Close",
+        };
+      }
+    } catch (_err) {
+      // Fall back to standard delete confirmation
+    }
+    return {
+      allowed: true,
+      title: "Confirm Delete Item",
+      type: "danger",
+      message: `Are you sure you want to delete "${row.item_code} — ${row.item_name}"?`,
+      confirmLabel: "Delete",
+      cancelLabel: "Cancel",
+    };
   }, []);
 
   return (
@@ -515,11 +627,13 @@ function StockItemsPage() {
         createFn={createFn}
         updateFn={updateFn}
         deleteFn={deleteLabFurnitureItem}
+        checkDeleteAllowedFn={checkDeleteAllowedFn}
         computeValues={computeValues}
         tableMaxHeight="58vh"
         tableWrapClassName="users-table-wrap--item-master"
         modalCardClassName="modal-card--item-master"
         stickyHeader
+        refreshKey={refreshKey}
       />
       {selectedRequestedItem && (
         <TotalReqdProjectsModal
@@ -539,6 +653,49 @@ function StockItemsPage() {
           onClose={() => setSelectedConsumedItem(null)}
         />
       )}
+      <ConfirmPopupModal
+        open={lceChangeModal.open}
+        title="LCE Cost Change — Update WIP Projects?"
+        type="warning"
+        maxWidth="660px"
+        confirmLabel={lceChangeModal.saving ? "Updating..." : "Update All Applicable Projects"}
+        secondaryLabel="Retain Old Value in Projects"
+        cancelLabel="Cancel"
+        confirmDisabled={lceChangeModal.saving}
+        onConfirm={() => handleConfirmLceChange(true)}
+        onSecondary={() => handleConfirmLceChange(false)}
+        onCancel={() =>
+          setLceChangeModal({
+            open: false,
+            item: null,
+            lceId: "",
+            lceCost: "",
+            oldLceCost: "",
+            wipReferences: [],
+            saving: false,
+          })
+        }
+      >
+        <div style={{ fontSize: "0.88rem", color: "#334155" }}>
+          <p style={{ margin: "0 0 0.6rem" }}>
+            Item <strong>{lceChangeModal.item?.item_code}</strong> ({lceChangeModal.item?.item_name}) LCE cost is changing from{" "}
+            <strong>{lceChangeModal.oldLceCost} OMR</strong> to <strong>{lceChangeModal.lceCost} OMR</strong>.
+          </p>
+          <p style={{ margin: "0 0 0.5rem" }}>
+            This item is referenced in the following <strong>Work in Progress</strong> project(s):
+          </p>
+          <div style={{ maxHeight: "200px", overflowY: "auto", border: "1px solid #e2e8f0", borderRadius: "6px", padding: "0.5rem 0.75rem", background: "#f8fafc" }}>
+            <ul style={{ margin: 0, paddingLeft: "1.1rem" }}>
+              {lceChangeModal.wipReferences.map((ref, idx) => (
+                <li key={idx} style={{ marginBottom: "0.3rem" }}>
+                  <strong>{ref.type}</strong> ({ref.ref}) — {ref.project || "—"}
+                  {ref.customer ? ` (${ref.customer})` : ""} • Current: {ref.old_cost} OMR
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      </ConfirmPopupModal>
     </>
   );
 }

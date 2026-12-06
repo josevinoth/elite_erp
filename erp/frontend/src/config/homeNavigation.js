@@ -47,11 +47,6 @@ export const homeNavItems = [
         icon: "stockPlanning",
       },
       {
-        label: "Item Costing",
-        to: "/item-costing",
-        icon: "itemCosting",
-      },
-      {
         label: "Project Costing",
         to: "/projects/project-costing",
         icon: "projectCosting",
@@ -80,7 +75,7 @@ export const homeNavItems = [
   },
   { label: "Landing Cost Estimate (LCE)", to: "/projects/costing", icon: "lce", superAdminOnly: true },
   { label: "Landing Cost Actuals (LCA)", to: "/projects/lca", icon: "lca", superAdminOnly: true },
-  { label: "Vendors", to: "/vendors", icon: "vendors" },
+  { label: "Suppliers", to: "/vendors", icon: "vendors" },
   { label: "Customer Master", to: "/customers", icon: "customerMaster" },
   { label: "Orders", to: "/orders", icon: "orders" },
   {
@@ -95,20 +90,9 @@ export const homeNavItems = [
         icon: "itemMaster",
       },
       {
-        label: "Item Code",
-        to: "/stock-item-code-names",
-        icon: "itemCodeNames",
-      },
-      {
         label: "Stocks List",
         to: "/stocks",
         icon: "stocksList",
-      },
-      {
-        label: "Received Goods",
-        to: "/stock-purchase",
-        icon: "stockPurchase",
-        superAdminOnly: true,
       },
       {
         label: "Procurement Orders",
@@ -120,6 +104,21 @@ export const homeNavItems = [
         label: "Items to Order",
         to: "/items-to-order",
         icon: "itemsToOrder",
+      },
+      {
+        label: "Stock Retrieval",
+        to: "/stock-retrieval",
+        icon: "stockRetrieval",
+      },
+      {
+        label: "Stock Acceptance",
+        to: "/stock-acceptance",
+        icon: "stockAcceptance",
+      },
+      {
+        label: "Stock Return",
+        to: "/stock-return",
+        icon: "stockReturn",
       },
     ],
   },

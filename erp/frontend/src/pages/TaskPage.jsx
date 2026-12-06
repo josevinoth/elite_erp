@@ -81,6 +81,7 @@ function getTaskCompletionValidationError(values, isCompletedStatus) {
 
 const COLUMNS = [
   { key: "project_id_name", label: "Project ID + Name" },
+  { key: "customer_name", label: "Customer" },
   { key: "activity", label: "Activity" },
   { key: "revision", label: "Revision" },
   { key: "start_date", label: "Start Date" },

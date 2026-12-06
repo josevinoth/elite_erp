@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import ActionConfirmationPage from "../components/ActionConfirmationPage";
 import ConfirmPopupModal from "../components/ConfirmPopupModal";
+import PageLoader from "../components/PageLoader";
 import { listStockAcceptanceItems, updateStockAcceptanceItem } from "../services/crudApi";
 import AlertMessage from "../components/AlertMessage";
 import { getSessionUser } from "../services/sessionUser";
@@ -243,7 +244,7 @@ function StockAcceptancePage() {
          </ConfirmPopupModal>
        ) : null}
        {!confirmation.open && !(isAdmin || isStockRole) ? <AlertMessage type="warning" message="Only your owned projects are visible here." /> : null}
-       {!confirmation.open && loading ? <p className="users-status">Loading stock acceptance items...</p> : null}
+       {!confirmation.open && loading ? <PageLoader label="Loading..." /> : null}
        {!confirmation.open && !loading ? (
          <>
             <TableSearchAndDownload

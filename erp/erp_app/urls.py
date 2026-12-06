@@ -18,18 +18,26 @@ from .sub_views.project_quotation_api import (
     quotation_summary_save_api_view,
     quotation_status_api_view,
     project_quotation_summary_api_view,
+    check_project_quotation_lce_updates_api_view,
+    apply_project_quotation_lce_updates_api_view,
     stock_planning_api_view,
 )
-from .sub_views.project_costing_api import project_costing_quotations_api_view, project_costing_status_api_view
+from .sub_views.project_costing_api import (
+    project_costing_quotations_api_view,
+    project_costing_status_api_view,
+    check_project_costing_lce_updates_api_view,
+    apply_project_costing_lce_updates_api_view,
+)
 from .sub_views.items_to_order_api import items_to_order_api_view
+from .sub_views.audit_history_api import audit_history_api_view
 from .sub_views.lce_estimate_api import (
     check_lce_item_usage_api_view,
     delete_lce_item_api_view,
 )
 from .sub_views.lab_furniture_item_api import (
-    check_item_code_name_downstream_api_view,
-    create_item_code_name_api_view,
-    item_code_name_detail_api_view,
+    change_item_code_name_lce_api_view,
+    check_lab_furniture_item_downstream_api_view,
+    create_lab_furniture_item_api_view,
     item_requested_projects_api_view,
     item_ordered_pos_api_view,
     item_consumed_projects_api_view,
@@ -65,7 +73,6 @@ from .views import (
     create_expense_item_option_api_view,
     create_expense_session_option_api_view,
     create_expense_status_option_api_view,
-    create_item_costing_api_view,
     create_lab_furniture_item_api_view,
     create_lab_furniture_item_category_api_view,
     create_lce_charge_type_option_api_view,
@@ -111,8 +118,6 @@ from .views import (
     import_tasks_excel_api_view,
     import_timesheets_excel_api_view,
     item_costing_cost_preview_api_view,
-    item_costing_detail_api_view,
-    item_costing_meta_api_view,
     lab_furniture_item_detail_api_view,
     lce_cost_detail_api_view,
     lce_estimate_meta_api_view,
@@ -120,14 +125,12 @@ from .views import (
     lce_items_api_view,
     lce_purchase_history_api_view,
     lce_purchase_items_api_view,
-    list_item_code_names_api_view,
     list_cdc_team_expense_meta_api_view,
     list_cdc_team_expenses_api_view,
     list_comments_api_view,
     list_cut_optimiser,
     list_cut_sizes,
     list_header_notifications_api_view,
-    list_item_costing_api_view,
     list_item_types_api_view,
     list_lab_furniture_item_categories_api_view,
     list_lab_furniture_items_api_view,
@@ -279,6 +282,8 @@ urlpatterns = [
     path("api/stocks/items-to-order/", items_to_order_api_view, name="api-stocks-items-to-order"),
     path("api/quotations/<int:pk>/", quotation_detail_api_view, name="api-quotations-detail"),
     path("api/project-quotation/<int:pk>/summary/", project_quotation_summary_api_view, name="api-project-quotation-summary"),
+    path("api/project-quotation/<int:pk>/check-lce-updates/", check_project_quotation_lce_updates_api_view, name="api-project-quotation-check-lce-updates"),
+    path("api/project-quotation/<int:pk>/apply-lce-updates/", apply_project_quotation_lce_updates_api_view, name="api-project-quotation-apply-lce-updates"),
     path("api/project-quotation/<int:pk>/status/", quotation_status_api_view, name="api-project-quotation-status"),
     path("api/project-quotation/<int:pk>/save/", quotation_summary_save_api_view, name="api-project-quotation-save"),
     path("api/project-quotation/<int:pk>/items/", project_quotation_items_api_view, name="api-project-quotation-items"),
@@ -295,6 +300,8 @@ urlpatterns = [
     path("api/project-costing/generate/", generate_project_costing_api_view, name="api-project-costing-generate"),
     path("api/project-costing/<int:pk>/", project_costing_detail_api_view, name="api-project-costing-detail"),
     path("api/project-costing/<int:pk>/downstream-check/", project_costing_downstream_check_api_view, name="api-project-costing-downstream-check"),
+    path("api/project-costing/<int:pk>/check-lce-updates/", check_project_costing_lce_updates_api_view, name="api-project-costing-check-lce-updates"),
+    path("api/project-costing/<int:pk>/apply-lce-updates/", apply_project_costing_lce_updates_api_view, name="api-project-costing-apply-lce-updates"),
     path("api/project-costing/<int:pk>/edit/", project_costing_edit_api_view, name="api-project-costing-edit"),
     path("api/project-costing/<int:pk>/status/", project_costing_status_api_view, name="api-project-costing-status"),
     path("api/project-costing/<int:pk>/items/", project_costing_items_api_view, name="api-project-costing-items"),
@@ -583,11 +590,10 @@ urlpatterns = [
         list_lab_furniture_item_categories_api_view,
         name="api-lab-furniture-item-categories-list",
     ),
-    path("api/item-code-names/", list_item_code_names_api_view, name="api-item-code-names-list"),
-    path("api/item-code-names/create/", create_item_code_name_api_view, name="api-item-code-names-create"),
-    path("api/item-code-names/<int:pk>/", item_code_name_detail_api_view, name="api-item-code-names-detail"),
-    path("api/item-code-names/<int:pk>/downstream-check/", check_item_code_name_downstream_api_view, name="api-item-code-names-downstream-check"),
-    path("api/item-code-names/<int:pk>/downstream/", check_item_code_name_downstream_api_view, name="api-item-code-names-downstream"),
+    path("api/lab-furniture-items/<int:pk>/change-lce/", change_item_code_name_lce_api_view, name="api-lab-furniture-items-change-lce"),
+    path("api/lab-furniture-items/<int:pk>/downstream-check/", check_lab_furniture_item_downstream_api_view, name="api-lab-furniture-items-downstream-check"),
+    path("api/item-code-names/<int:pk>/change-lce/", change_item_code_name_lce_api_view, name="api-item-code-names-change-lce"),
+    path("api/audit-history/", audit_history_api_view, name="api-audit-history"),
     path(
         "api/lab-furniture-item-categories/create/",
         create_lab_furniture_item_category_api_view,
@@ -603,12 +609,8 @@ urlpatterns = [
     path("api/lab-furniture-items/<int:pk>/requested-projects/", item_requested_projects_api_view, name="api-lab-furniture-item-requested-projects"),
     path("api/lab-furniture-items/<int:pk>/ordered-pos/", item_ordered_pos_api_view, name="api-lab-furniture-item-ordered-pos"),
     path("api/lab-furniture-items/<int:pk>/consumed-projects/", item_consumed_projects_api_view, name="api-lab-furniture-item-consumed-projects"),
-    # item costing
-    path("api/itemcosting/", list_item_costing_api_view, name="api-item-costing-list"),
-    path("api/itemcosting/meta/", item_costing_meta_api_view, name="api-item-costing-meta"),
+    # item cost preview (used by quotation & costing)
     path("api/itemcosting/cost-preview/", item_costing_cost_preview_api_view, name="api-item-costing-cost-preview"),
-    path("api/itemcosting/create/", create_item_costing_api_view, name="api-item-costing-create"),
-    path("api/itemcosting/<int:pk>/", item_costing_detail_api_view, name="api-item-costing-detail"),
     # uoms
     path("api/uoms/", list_uoms_api_view, name="api-list-uoms"),
     # item types

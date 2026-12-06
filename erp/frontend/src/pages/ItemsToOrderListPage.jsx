@@ -216,6 +216,7 @@ function ItemsToOrderListPage() {
                 <thead>
                   <tr>
                     <th>Projects & Ref #</th>
+                    <th>Customer</th>
                     <th>Item (Code _ Category _ Name)</th>
                     <th>Item Type</th>
                     <th className="project-costing-table__right">Requested Qty</th>
@@ -229,6 +230,7 @@ function ItemsToOrderListPage() {
                   </tr>
                   <tr>
                     <th><input className="users-table__filter-input" type="text" placeholder="Filter" value={columnFilters.project_or_ref ?? ""} onChange={(e) => setColumnFilters((prev) => ({ ...prev, project_or_ref: e.target.value }))} /></th>
+                    <th><input className="users-table__filter-input" type="text" placeholder="Filter" value={columnFilters.customer_name ?? ""} onChange={(e) => setColumnFilters((prev) => ({ ...prev, customer_name: e.target.value }))} /></th>
                     <th><input className="users-table__filter-input" type="text" placeholder="Filter" value={columnFilters.combined_item ?? ""} onChange={(e) => setColumnFilters((prev) => ({ ...prev, combined_item: e.target.value }))} /></th>
                     <th><input className="users-table__filter-input" type="text" placeholder="Filter" value={columnFilters.item_type ?? ""} onChange={(e) => setColumnFilters((prev) => ({ ...prev, item_type: e.target.value }))} /></th>
                     <th><input className="users-table__filter-input" type="text" placeholder="Filter" value={columnFilters.requested_qty ?? ""} onChange={(e) => setColumnFilters((prev) => ({ ...prev, requested_qty: e.target.value }))} /></th>
@@ -244,7 +246,7 @@ function ItemsToOrderListPage() {
                 <tbody>
                   {filteredItems.length === 0 ? (
                     <tr>
-                      <td colSpan={11} className="project-costing-empty">
+                      <td colSpan={12} className="project-costing-empty">
                         No missing stock items found. All requested quantities are covered by current stock.
                       </td>
                     </tr>
@@ -275,6 +277,7 @@ function ItemsToOrderListPage() {
                           <span style={{ fontSize: "0.75rem" }}>📋</span>
                         </button>
                       </td>
+                      <td>{row.customer_name || "—"}</td>
                       <td style={{ fontWeight: 600, color: "#0f172a" }}>
                         {row.combined_item || row.combined_label || [row.item_code, row.item_category, row.item_name].filter(Boolean).join(" _ ") || "—"}
                       </td>

@@ -7,8 +7,6 @@ from .expense_item import ExpenseItem
 from .expense_session import ExpenseSession
 from .expense_status_option import ExpenseStatusOption
 from .item_category import ItemCategory
-from .item_costing_mod import ItemCostingInfo
-from .item_code_name import ItemCodeName
 from .lab_furniture_item import LabFurnitureItem
 from .lce_cost_detail import LCECostDetail
 from .lce_estimate import (
@@ -68,8 +66,6 @@ __all__ = [
     "ExpenseSession",
     "ExpenseStatusOption",
     "ItemCategory",
-    "ItemCostingInfo",
-    "ItemCodeName",
     "LabFurnitureItem",
     "LCECostDetail",
     "LCEEstimate",
@@ -123,4 +119,7 @@ __all__ = [
     "CutSize",
     "UOM",
     "ItemType_info",
+    "AuditChangeLog",
 ]
+
+from .audit_change_log import AuditChangeLog

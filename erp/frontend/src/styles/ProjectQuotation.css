@@ -454,7 +454,7 @@
 .pq-card .card-body,
 .pq-card-body {
   padding: 1.25rem 1.25rem 1.5rem;
-  background: #ffffff;
+  background: transparent;
 }
 
 .pq-clickable-row {

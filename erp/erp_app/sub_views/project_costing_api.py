@@ -695,27 +695,44 @@ def project_costing_quotations_api_view(request):
         return not_allowed
 
     project_id = normalize_text(request.GET.get("project_id"))
-    # Filter quotations by Completed status and exclude those that already have a costing summary
+    existing_costing_project_ids = ProjectCostingSummaryInfo.objects.values_list("project_id", flat=True)
+    # Filter quotations by Completed status and exclude any quotation/project that already has a project costing
     quotations = (
-        ProjectQuotationSummaryInfo.objects.select_related("project", "status")
+        ProjectQuotationSummaryInfo.objects.select_related("project", "project__customer", "status")
         .filter(status__status_name__iexact="Completed")
         .exclude(project_costing_summaries__isnull=False)
-        .order_by("project__project_id", "id")
+        .exclude(project_id__in=existing_costing_project_ids)
+        .order_by("project__project_id", "-revision_number", "-id")
     )
     if project_id:
         quotations = quotations.filter(project_id=project_id)
 
-    payload = [
-        {
-            "id": row.pk,
-            "quotation_id": row.pk,
-            "quotation_number": row.quotation_number,
-            "project_id": row.project_id,
-            "project_name": row.project_name,
-            "status": getattr(row, "status_id", "") or getattr(getattr(row, "status", None), "status_name", ""),
-        }
-        for row in quotations
-    ]
+    payload = []
+    for row in quotations:
+        proj = getattr(row, "project", None)
+        project_code = str(getattr(proj, "project_id", "") or "").strip()
+        project_name = str(getattr(row, "project_name", "") or getattr(proj, "project_name", "") or "").strip()
+        customer_obj = getattr(proj, "customer", None) if proj else None
+        customer_name = str(getattr(customer_obj, "name", "") or getattr(proj, "customer_name", "") or "").strip()
+        rev_num = getattr(row, "revision_number", 1) or 1
+        rev_label = f"R{rev_num}"
+        parts = [p for p in (project_code, project_name, customer_name, rev_label) if p]
+        formatted_suffix = "_".join(parts)
+        label = f"{row.quotation_number} ({formatted_suffix})" if formatted_suffix else f"{row.quotation_number}_{rev_label}"
+        payload.append(
+            {
+                "id": row.pk,
+                "quotation_id": row.pk,
+                "quotation_number": row.quotation_number,
+                "revision_number": rev_num,
+                "project_id": row.project_id,
+                "project_code": project_code,
+                "project_name": project_name,
+                "customer_name": customer_name,
+                "label": label,
+                "status": getattr(row, "status_id", "") or getattr(getattr(row, "status", None), "status_name", ""),
+            }
+        )
     return Response(payload, status=status.HTTP_200_OK)
 
 
@@ -1496,7 +1513,7 @@ def stock_return_api_view(request):
         if item_id:
             queryset = queryset.filter(pk=item_id)
         elif item_code:
-            queryset = queryset.filter(item_code__item_code_ref__item_code__iexact=item_code)
+            queryset = queryset.filter(item_code__item_code__iexact=item_code)
         else:
             return Response({"status": "error", "message": "item_id or item_code is required."}, status=400)
 
@@ -1876,7 +1893,7 @@ def import_costing_items_excel_api_view(request, pk):
             continue
 
         item_master = LabFurnitureItem.objects.select_related("item_category").filter(
-            item_code_ref__item_code__iexact=item_code_input
+            item_code__iexact=item_code_input
         ).order_by("id").first()
         if not item_master:
             failed_count += 1
@@ -1970,3 +1987,87 @@ def import_costing_items_excel_api_view(request, pk):
         },
         status=status.HTTP_200_OK,
     )
+
+
+@api_view(["GET"])
+def check_project_costing_lce_updates_api_view(request, pk):
+    not_allowed = _ensure_authenticated(request)
+    if not_allowed:
+        return not_allowed
+
+    try:
+        summary = ProjectCostingSummaryInfo.objects.select_related("status").get(pk=pk)
+    except ProjectCostingSummaryInfo.DoesNotExist:
+        return _summary_not_found()
+
+    if _summary_status_name(summary) == ProjectCostingSummaryInfo.STATUS_COMPLETED:
+        return Response({"discrepancies": []}, status=status.HTTP_200_OK)
+
+    from ..utils.project_quotation_costs import resolve_lce_cost_for_item
+
+    discrepancies = []
+    items = ProjectCostingItemInfo.objects.select_related("item_code").filter(costing_id=summary)
+    for item in items:
+        code_str = getattr(item.item_code, "item_code", "") if item.item_code else ""
+        if not code_str:
+            continue
+        latest_lce = resolve_lce_cost_for_item(code_str)
+        if latest_lce <= Decimal("0"):
+            continue
+        saved_cost = Decimal(str(item.actual_cost or 0)).quantize(Decimal("0.001"))
+        if latest_lce != saved_cost:
+            discrepancies.append({
+                "item_id": item.pk,
+                "item_code": code_str,
+                "item_name": getattr(item.item_code, "item_name", "") or item.item_name or "",
+                "old_cost": f"{saved_cost:.3f}",
+                "new_lce_cost": f"{latest_lce:.3f}",
+            })
+    return Response({"discrepancies": discrepancies}, status=status.HTTP_200_OK)
+
+
+@api_view(["POST"])
+@csrf_protect
+def apply_project_costing_lce_updates_api_view(request, pk):
+    not_allowed = _ensure_authenticated(request)
+    if not_allowed:
+        return not_allowed
+
+    try:
+        summary = ProjectCostingSummaryInfo.objects.select_related("status").get(pk=pk)
+    except ProjectCostingSummaryInfo.DoesNotExist:
+        return _summary_not_found()
+
+    from ..utils.project_quotation_costs import resolve_lce_cost_for_item
+
+    updated_count = 0
+    with transaction.atomic():
+        items = list(
+            ProjectCostingItemInfo.objects.select_related("item_code").filter(costing_id=summary)
+        )
+        for item in items:
+            code_str = getattr(item.item_code, "item_code", "") if item.item_code else ""
+            if not code_str:
+                continue
+            latest_lce = resolve_lce_cost_for_item(code_str)
+            if latest_lce <= Decimal("0"):
+                continue
+            saved_cost = Decimal(str(item.actual_cost or 0)).quantize(Decimal("0.001"))
+            if latest_lce != saved_cost:
+                qty = Decimal(str(item.requested_qty or 0))
+                item.actual_cost = latest_lce
+                item.cost_per_qty = latest_lce
+                item.total_cost = (qty * latest_lce).quantize(Decimal("0.001"))
+                item.save()
+                updated_count += 1
+
+        if updated_count > 0:
+            mat_total = sum(
+                (Decimal(str(r.total_cost or 0)) for r in summary.costing_items.all()),
+                Decimal("0.000"),
+            )
+            summary.total_material_cost = mat_total.quantize(Decimal("0.001"))
+            summary.save()
+
+    payload = ProjectCostingSummaryView(request).detail_payload(summary)
+    return Response({"success": True, "updated_count": updated_count, **payload}, status=status.HTTP_200_OK)

@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { BsBoxArrowUpRight, BsExclamationTriangleFill, BsPencilSquare, BsPlusCircleFill, BsTrashFill, BsXCircleFill } from "react-icons/bs";
+import { BsBoxArrowUpRight, BsClockHistory, BsExclamationTriangleFill, BsPencilSquare, BsPlusCircleFill, BsTrashFill, BsXCircleFill } from "react-icons/bs";
 import { Card, CardHeader, CardBody } from "../components/Card";
 import ConfirmPopupModal from "../components/ConfirmPopupModal";
+import HistoryModal from "../components/HistoryModal";
+import PageLoader from "../components/PageLoader";
 import StockPurchaseItemModal from "./StockPurchaseItemModal";
 import {
     checkStockPurchaseItemDelete,
@@ -423,6 +425,12 @@ function StockPurchaseAddPage() {
         open: false,
         updates: [],
         pendingNavigateTo: "",
+    });
+    const [historyModal, setHistoryModal] = useState({
+        open: false,
+        modelName: "",
+        objectId: null,
+        recordLabel: "",
     });
     const [itemToEdit, setItemToEdit] = useState(null);
     // Fetch status options
@@ -1241,17 +1249,34 @@ function StockPurchaseAddPage() {
                 </h1>
             </div>
 
-            {loadingRecord ? <p className="users-status">Loading record...</p> : null}
+            {loadingRecord ? <PageLoader label="Loading..." /> : null}
 
             {!loadingRecord ? <form className="modal-form stock-purchase-add-form" onSubmit={handleSubmit}>
                 <div className="stock-purchase-add-form__row--full">
                     <Card className="purchase-details-card mb-3">
-                        <CardHeader>
+                        <CardHeader style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.75rem" }}>
                             <h3 style={{ margin: 0 }}>Purchase Details</h3>
+                            {(savedPurchaseDetailId || (isEditMode && purchaseId)) ? (
+                                <button
+                                    type="button"
+                                    className="users-action users-action--history"
+                                    style={{ width: "auto", padding: "0 0.65rem", gap: "0.35rem", fontSize: "0.8rem", fontWeight: 600 }}
+                                    onClick={() =>
+                                        setHistoryModal({
+                                            open: true,
+                                            modelName: "StockPurchaseVendorDetail",
+                                            objectId: savedPurchaseDetailId || purchaseId,
+                                            recordLabel: purchaseIdInput || invoiceNumber || `#${savedPurchaseDetailId || purchaseId}`,
+                                        })
+                                    }
+                                    title="View Purchase Details Change History"
+                                >
+                                    <BsClockHistory aria-hidden="true" />
+                                    <span>History</span>
+                                </button>
+                            ) : null}
                         </CardHeader>
                         <CardBody>
-                            {renderSectionAlert(purchaseStatus)}
-
                             <div className="modal-form__row stock-purchase-add-form__purchase-details-row">
                                 <div className="modal-form__row">
                                     <label className="modal-form__label" htmlFor="sp-po-id">
@@ -1404,7 +1429,12 @@ function StockPurchaseAddPage() {
                                 />
                             </div>
 
-                            <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: "0.6rem", marginTop: "1rem" }}>
+                            <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", flexWrap: "wrap", gap: "0.6rem", marginTop: "1rem" }}>
+                                {purchaseStatus ? (
+                                    <div style={{ flex: "1 1 260px" }}>
+                                        {renderSectionAlert(purchaseStatus)}
+                                    </div>
+                                ) : null}
                                 <button
                                     type="button"
                                     className="crud-add-btn"
@@ -1427,7 +1457,6 @@ function StockPurchaseAddPage() {
                 </div>
 
                 <div className="stock-purchase-add-form__row--full">
-                    {renderSectionAlert(status)}
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.5rem" }}>
                         <h3 style={{ margin: 0 }}>Purchase Items</h3>
                         <button
@@ -1533,8 +1562,27 @@ function StockPurchaseAddPage() {
                                         <td style={{ width: "120px", textAlign: "right", fontWeight: 700, color: "#0f766e" }}>
                                             {row.total_after_tax || "0.00"}
                                         </td>
-                                        <td style={{ width: "70px", verticalAlign: "middle", textAlign: "center" }}>
-                                            <div style={{ display: "inline-flex", gap: "0.3rem", alignItems: "center", justifyContent: "center" }}>
+                                        <td style={{ width: "105px", verticalAlign: "middle", textAlign: "center" }}>
+                                            <div style={{ display: "inline-flex", gap: "0.3rem", alignItems: "center", justifyContent: "center", flexWrap: "nowrap" }}>
+                                                {row.id ? (
+                                                    <button
+                                                        type="button"
+                                                        className="users-action users-action--history"
+                                                        onClick={() =>
+                                                            setHistoryModal({
+                                                                open: true,
+                                                                modelName: "StockPurchaseItem",
+                                                                objectId: row.id,
+                                                                recordLabel: row.grn_number || row.item_code || `Item #${row.id}`,
+                                                            })
+                                                        }
+                                                        title="View Item Change History"
+                                                        aria-label="View Item Change History"
+                                                        style={{ display: "inline-flex", alignItems: "center", justifyContent: "center" }}
+                                                    >
+                                                        <BsClockHistory aria-hidden="true" />
+                                                    </button>
+                                                ) : null}
                                                 <button
                                                     type="button"
                                                     className="users-action users-action--edit"
@@ -1594,6 +1642,11 @@ function StockPurchaseAddPage() {
                             >
                                 {saving ? "Saving GRN..." : (isEditMode ? "Update Received Goods / GRN" : "Submit GRN & Update PO")}
                             </button>
+                            {status ? (
+                                <div style={{ flexBasis: "100%", marginTop: "0.5rem" }}>
+                                    {renderSectionAlert(status)}
+                                </div>
+                            ) : null}
                         </div>
                     </div>
                 </div>
@@ -1733,6 +1786,20 @@ function StockPurchaseAddPage() {
                     </div>
                 </div>
             </ConfirmPopupModal>
+            <HistoryModal
+                open={historyModal.open}
+                modelName={historyModal.modelName}
+                objectId={historyModal.objectId}
+                recordLabel={historyModal.recordLabel}
+                onClose={() =>
+                    setHistoryModal({
+                        open: false,
+                        modelName: "",
+                        objectId: null,
+                        recordLabel: "",
+                    })
+                }
+            />
         </section>
     );
 }

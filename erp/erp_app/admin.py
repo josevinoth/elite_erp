@@ -59,7 +59,7 @@ class ItemCategoryAdmin(HistoryMixin, admin.ModelAdmin):
 @admin.register(LabFurnitureItem)
 class LabFurnitureItemAdmin(HistoryMixin, admin.ModelAdmin):
     list_display = ("item_code", "item_name", "item_category", "created_at", "updated_at", "history_link")
-    search_fields = ("item_code_ref__item_code", "item_name_ref__item_name", "item_category__name")
+    search_fields = ("item_code", "item_name", "item_category__name")
     list_filter = ("item_category",)
 
 

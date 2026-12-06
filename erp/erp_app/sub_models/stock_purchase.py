@@ -20,8 +20,8 @@ class StockPurchaseVendorDetail(models.Model):
     invoice_number = models.CharField(max_length=100, blank=True)
     invoice_date = models.DateField(null=True, blank=True)
     tax = models.DecimalField(max_digits=14, decimal_places=2, default=0)
-    total_value = models.DecimalField(max_digits=14, decimal_places=2, default=0)
-    total_after_tax = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    total_value = models.DecimalField(max_digits=14, decimal_places=3, default=0)
+    total_after_tax = models.DecimalField(max_digits=14, decimal_places=3, default=0)
     notes = models.TextField(blank=True, null=True)
     status_id = models.IntegerField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -85,12 +85,12 @@ class StockPurchaseItem(models.Model):
     item_code = models.ForeignKey(LabFurnitureItem,on_delete=models.PROTECT,null=True,blank=True,related_name="stock_purchase_items",)
     quantity = models.DecimalField(max_digits=12, decimal_places=0, default=0, verbose_name="Consumed Qty")
     purchase_qty = models.DecimalField(max_digits=12, decimal_places=0, default=0, verbose_name="Purchased Qty")
-    unit_price = models.DecimalField(max_digits=14, decimal_places=2, default=0)
-    total_price = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    unit_price = models.DecimalField(max_digits=14, decimal_places=3, default=0)
+    total_price = models.DecimalField(max_digits=14, decimal_places=3, default=0)
     tax = models.DecimalField(max_digits=5, decimal_places=2, default=0)
-    total_after_tax = models.DecimalField(max_digits=14, decimal_places=2, default=0)
-    lce_cost = models.DecimalField(max_digits=14, decimal_places=2, default=0)
-    lca_cost = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    total_after_tax = models.DecimalField(max_digits=14, decimal_places=3, default=0)
+    lce_cost = models.DecimalField(max_digits=14, decimal_places=3, default=0)
+    lca_cost = models.DecimalField(max_digits=14, decimal_places=3, default=0)
     uom = models.ForeignKey(UOM, on_delete=models.PROTECT, null=True, blank=True, related_name="stock_purchase_items")
     item_type = models.ForeignKey("erp_app.ItemType_info", on_delete=models.PROTECT, default=1,related_name="stock_purchase_items",)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -115,7 +115,7 @@ class StockPurchaseItem(models.Model):
 
         matches = LabFurnitureItem.objects.filter(
             item_category_id=item_category_id,
-            item_name_ref__item_name__iexact=normalized_name,
+            item_name__iexact=normalized_name,
         ).order_by("id")
 
         # Backward compatible: only auto-assign when mapping is deterministic.

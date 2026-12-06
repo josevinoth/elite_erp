@@ -1,17 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import Select from "react-select";
+import PageLoader from "../components/PageLoader";
 import {
   BsArrowCounterclockwise,
   BsBoxes,
   BsCashCoin,
   BsCheckCircleFill,
   BsClipboardData,
+  BsClockHistory,
   BsPencilSquare,
   BsPlusCircleFill,
   BsTrashFill,
 } from "react-icons/bs";
 import {
   addRoom,
+  applyProjectCostingLceUpdates,
+  checkProjectCostingLceUpdates,
   createProjectCosting,
   createProjectCostingItem,
   checkProjectCostingDownstream,
@@ -36,6 +41,7 @@ import {
 import { getSessionUser } from "../services/sessionUser";
 import AlertMessage from "../components/AlertMessage";
 import ConfirmPopupModal from "../components/ConfirmPopupModal";
+import HistoryModal from "../components/HistoryModal";
 import { Card, CardHeader, CardBody } from "../components/Card";
 import CostingItemModal from "./CostingItemModal";
 import ProjectTemplatesSection from "../components/ProjectTemplatesSection";
@@ -56,7 +62,7 @@ const toNumber = (value) => {
   return Number.isFinite(numeric) ? numeric : 0;
 };
 
-const toMoney = (value, decimals = 2) => (
+const toMoney = (value, decimals = 3) => (
   (Math.round((toNumber(value) + Number.EPSILON) * (10 ** decimals)) / (10 ** decimals)).toFixed(decimals)
 );
 
@@ -231,6 +237,14 @@ function ProjectCostingPage({ projectId = null, projectCode = "", embedded = fal
     message: "",
     error: "",
   });
+
+  const [lceUpdateModal, setLceUpdateModal] = useState({
+    open: false,
+    costingId: null,
+    discrepancies: [],
+    applying: false,
+  });
+  const [historyModal, setHistoryModal] = useState({ open: false, objectId: null, label: "" });
 
   // Modal Item Add/Edit
   const [costingItemModalOpen, setCostingItemModalOpen] = useState(false);
@@ -474,6 +488,22 @@ function ProjectCostingPage({ projectId = null, projectCode = "", embedded = fal
       );
       setCostTypes(Array.isArray(data?.cost_types) ? data.cost_types : []);
       setMaterialCostTypeId(data?.material_cost_type_id ? String(data.material_cost_type_id) : "");
+
+      if (normalizeStatusName(c?.status_name || c?.status) !== "completed") {
+        checkProjectCostingLceUpdates(costingId)
+          .then((res) => {
+            const list = Array.isArray(res?.discrepancies) ? res.discrepancies : [];
+            if (list.length > 0) {
+              setLceUpdateModal({
+                open: true,
+                costingId,
+                discrepancies: list,
+                applying: false,
+              });
+            }
+          })
+          .catch(() => { });
+      }
     } catch (err) {
       setStatus({ type: "error", message: err.message || "Failed to load costing detail." });
     }
@@ -549,6 +579,29 @@ function ProjectCostingPage({ projectId = null, projectCode = "", embedded = fal
     }
   }, [loadList, openCosting, selectedProjectHasCosting, selectedProjectSelectionId]);
 
+  const handleCloneQuotation = useCallback(async () => {
+    if (!selectedQuotationId) {
+      setStatus({ type: "warning", message: "Please select a completed quotation to clone." });
+      return;
+    }
+
+    setSaving(true);
+    setStatus({ type: "", message: "" });
+    try {
+      const response = await generateProjectCosting(selectedQuotationId);
+      setStatus({ type: "success", message: response?.message || "Quotation cloned to Project Costing." });
+      setSelectedQuotationId("");
+      await loadList();
+      if (response?.costing?.id) {
+        await openCosting(response.costing.id);
+      }
+    } catch (err) {
+      setStatus({ type: "error", message: err.message || "Failed to clone quotation." });
+    } finally {
+      setSaving(false);
+    }
+  }, [loadList, openCosting, selectedQuotationId]);
+
   const promptDeleteCosting = useCallback(async (costingOrId) => {
     let costing = costingOrId;
     if (typeof costingOrId === "number" || typeof costingOrId === "string") {
@@ -578,7 +631,7 @@ function ProjectCostingPage({ projectId = null, projectCode = "", embedded = fal
           connectedItems: data.connected_items || {},
           message:
             data.message ||
-            `Project costing for "${costing.project_name || costing.project_id || costing.costing_id}" cannot be deleted because it is connected to downstream records.`,
+            `Project costing for "${costing.project_name || costing.project_id || costing.costing_id}${costing.customer_name ? ` (Customer: ${costing.customer_name})` : ""}" cannot be deleted because it is connected to downstream records.`,
         }));
       } else {
         setDeleteCostingModal((prev) => ({
@@ -587,7 +640,7 @@ function ProjectCostingPage({ projectId = null, projectCode = "", embedded = fal
           canDelete: true,
           details: [],
           connectedItems: {},
-          message: `Are you sure you want to permanently delete project costing for "${costing.project_name || costing.project_id || costing.costing_id}"? All linked costing items will also be removed. This action cannot be undone.`,
+          message: `Are you sure you want to permanently delete project costing for "${costing.project_name || costing.project_id || costing.costing_id}${costing.customer_name ? ` (Customer: ${costing.customer_name})` : ""}"? All linked costing items will also be removed. This action cannot be undone.`,
         }));
       }
     } catch (err) {
@@ -1077,7 +1130,7 @@ function ProjectCostingPage({ projectId = null, projectCode = "", embedded = fal
                     className="project-costing-input"
                     type="number"
                     min="0"
-                    step="0.01"
+                    step="0.001"
                     value={summaryForm.total_material_cost}
                     readOnly
                     disabled
@@ -1119,35 +1172,35 @@ function ProjectCostingPage({ projectId = null, projectCode = "", embedded = fal
               <div className="project-costing-form-grid">
                 <label className="project-costing-form-label">
                   Petrol Expenses
-                  <input className="project-costing-input" type="number" min="0" value={summaryForm.petrol_expenses} onChange={sfld("petrol_expenses")} disabled={summarySaving || isCostingReadOnly} />
+                  <input className="project-costing-input" type="number" min="0" step="0.001" value={summaryForm.petrol_expenses} onChange={sfld("petrol_expenses")} disabled={summarySaving || isCostingReadOnly} />
                 </label>
                 <label className="project-costing-form-label">
                   Transport / Install Team
-                  <input className="project-costing-input" type="number" min="0" value={summaryForm.transport_installation_team} onChange={sfld("transport_installation_team")} disabled={summarySaving || isCostingReadOnly} />
+                  <input className="project-costing-input" type="number" min="0" step="0.001" value={summaryForm.transport_installation_team} onChange={sfld("transport_installation_team")} disabled={summarySaving || isCostingReadOnly} />
                 </label>
                 <label className="project-costing-form-label">
                   Transportation
-                  <input className="project-costing-input" type="number" min="0" value={summaryForm.transportation} onChange={sfld("transportation")} disabled={summarySaving || isCostingReadOnly} />
+                  <input className="project-costing-input" type="number" min="0" step="0.001" value={summaryForm.transportation} onChange={sfld("transportation")} disabled={summarySaving || isCostingReadOnly} />
                 </label>
                 <label className="project-costing-form-label">
                   Food / Accommodation
-                  <input className="project-costing-input" type="number" min="0" value={summaryForm.food_accomodation} onChange={sfld("food_accomodation")} disabled={summarySaving || isCostingReadOnly} />
+                  <input className="project-costing-input" type="number" min="0" step="0.001" value={summaryForm.food_accomodation} onChange={sfld("food_accomodation")} disabled={summarySaving || isCostingReadOnly} />
                 </label>
                 <label className="project-costing-form-label">
                   Loading
-                  <input className="project-costing-input" type="number" min="0" value={summaryForm.loading} onChange={sfld("loading")} disabled={summarySaving || isCostingReadOnly} />
+                  <input className="project-costing-input" type="number" min="0" step="0.001" value={summaryForm.loading} onChange={sfld("loading")} disabled={summarySaving || isCostingReadOnly} />
                 </label>
                 <label className="project-costing-form-label">
                   Unloading
-                  <input className="project-costing-input" type="number" min="0" value={summaryForm.unloading} onChange={sfld("unloading")} disabled={summarySaving || isCostingReadOnly} />
+                  <input className="project-costing-input" type="number" min="0" step="0.001" value={summaryForm.unloading} onChange={sfld("unloading")} disabled={summarySaving || isCostingReadOnly} />
                 </label>
                 <label className="project-costing-form-label">
                   Installation
-                  <input className="project-costing-input" type="number" min="0" value={summaryForm.installation} onChange={sfld("installation")} disabled={summarySaving || isCostingReadOnly} />
+                  <input className="project-costing-input" type="number" min="0" step="0.001" value={summaryForm.installation} onChange={sfld("installation")} disabled={summarySaving || isCostingReadOnly} />
                 </label>
                 <label className="project-costing-form-label">
                   Business Development
-                  <input className="project-costing-input" type="number" min="0" value={summaryForm.business_development} onChange={sfld("business_development")} disabled={summarySaving || isCostingReadOnly} />
+                  <input className="project-costing-input" type="number" min="0" step="0.001" value={summaryForm.business_development} onChange={sfld("business_development")} disabled={summarySaving || isCostingReadOnly} />
                 </label>
               </div>
             </div>
@@ -1184,12 +1237,18 @@ function ProjectCostingPage({ projectId = null, projectCode = "", embedded = fal
                 display: "flex",
                 justifyContent: "flex-end",
                 alignItems: "center",
+                flexWrap: "wrap",
                 gap: "0.75rem",
                 marginTop: "1.5rem",
                 paddingTop: "1rem",
                 borderTop: "1px solid #e2e8f0",
               }}
             >
+              {status.message ? (
+                <span className={getPopupClass(status.type)} style={{ margin: 0, flex: "1 1 260px" }}>
+                  {status.message}
+                </span>
+              ) : null}
               <button
                 type="button"
                 className="modal-btn modal-btn--cancel"
@@ -1509,20 +1568,37 @@ function ProjectCostingPage({ projectId = null, projectCode = "", embedded = fal
         <p className={getPopupClass(status.type)}>{status.message}</p>
       ) : null}
 
-      <div className="project-costing-card project-costing-actions">
-        <select
-          className="auth-input"
-          value={selectedProjectSelectionId}
-          onChange={(e) => setSelectedProjectId(e.target.value)}
-          disabled={saving || loading || (embedded && !!projectId)}
-        >
-          <option value="">Select project</option>
-          {scopedProjectOptions.map((row) => (
-            <option key={row.id} value={String(row.id)}>
-              {row.project_id || "Project"} — {row.project_name || "Unnamed"}
-            </option>
-          ))}
-        </select>
+      <div className="project-costing-card project-costing-actions" style={{ flexWrap: "wrap", gap: "0.75rem" }}>
+        <div style={{ minWidth: "260px", flex: "1 1 260px", maxWidth: "420px" }}>
+          <Select
+            isSearchable
+            isClearable
+            placeholder="Search & select project..."
+            isDisabled={saving || loading || (embedded && !!projectId)}
+            options={scopedProjectOptions.map((row) => ({
+              value: String(row.id),
+              label: `${row.project_id || "Project"} — ${row.project_name || "Unnamed"}`,
+            }))}
+            value={
+              selectedProjectSelectionId
+                ? scopedProjectOptions
+                  .map((row) => ({
+                    value: String(row.id),
+                    label: `${row.project_id || "Project"} — ${row.project_name || "Unnamed"}`,
+                  }))
+                  .find((opt) => opt.value === String(selectedProjectSelectionId)) || null
+                : null
+            }
+            onChange={(selected) => setSelectedProjectId(selected ? selected.value : "")}
+            menuPortalTarget={typeof document !== "undefined" ? document.body : null}
+            styles={{
+              menuPortal: (base) => ({ ...base, zIndex: 3500 }),
+              control: (base) => ({ ...base, minHeight: "38px", fontSize: "0.9rem" }),
+              option: (base, state) => ({ ...base, color: state.isSelected ? "#ffffff" : "#1e293b" }),
+              singleValue: (base) => ({ ...base, color: "#1e293b" }),
+            }}
+          />
+        </div>
 
         <button
           type="button"
@@ -1532,15 +1608,66 @@ function ProjectCostingPage({ projectId = null, projectCode = "", embedded = fal
         >
           {saving ? "Processing…" : "Add Project Costing"}
         </button>
+
+        <span style={{ width: "1px", height: "28px", background: "var(--border, #cbd5e1)", margin: "0 0.25rem" }} aria-hidden="true" />
+
+        <div style={{ minWidth: "300px", flex: "1 1 320px", maxWidth: "480px" }}>
+          <Select
+            isSearchable
+            isClearable
+            placeholder="Search & select completed quotation..."
+            isDisabled={saving || loading}
+            options={scopedQuotationOptions.map((q) => ({
+              value: String(q.id),
+              label:
+                q.label ||
+                `${q.quotation_number} (${[q.project_code, q.project_name, q.customer_name, `R${q.revision_number || 1}`]
+                  .filter(Boolean)
+                  .join("_")})`,
+            }))}
+            value={
+              selectedQuotationId
+                ? scopedQuotationOptions
+                  .map((q) => ({
+                    value: String(q.id),
+                    label:
+                      q.label ||
+                      `${q.quotation_number} (${[q.project_code, q.project_name, q.customer_name, `R${q.revision_number || 1}`]
+                        .filter(Boolean)
+                        .join("_")})`,
+                  }))
+                  .find((opt) => opt.value === String(selectedQuotationId)) || null
+                : null
+            }
+            onChange={(selected) => setSelectedQuotationId(selected ? selected.value : "")}
+            menuPortalTarget={typeof document !== "undefined" ? document.body : null}
+            styles={{
+              menuPortal: (base) => ({ ...base, zIndex: 3500 }),
+              control: (base) => ({ ...base, minHeight: "38px", fontSize: "0.9rem" }),
+              option: (base, state) => ({ ...base, color: state.isSelected ? "#ffffff" : "#1e293b" }),
+              singleValue: (base) => ({ ...base, color: "#1e293b" }),
+            }}
+          />
+        </div>
+
+        <button
+          type="button"
+          className="crud-add-btn"
+          onClick={handleCloneQuotation}
+          disabled={saving || loading || !selectedQuotationId}
+        >
+          {saving ? "Cloning…" : "Clone Quotation"}
+        </button>
+
         {selectedProjectSelectionId && selectedProjectHasCosting ? (
-          <p className="project-costing-popup project-costing-popup--warning" style={{ margin: "0.5rem 0 0" }}>
+          <p className="project-costing-popup project-costing-popup--warning" style={{ margin: "0.5rem 0 0", width: "100%" }}>
             A project costing already exists for the selected project.
           </p>
         ) : null}
       </div>
 
       {loading ? (
-        <p className="project-costing-popup project-costing-popup--warning">Loading project costing data…</p>
+        <PageLoader label="Loading..." />
       ) : null}
 
       {!loading ? (
@@ -1552,6 +1679,7 @@ function ProjectCostingPage({ projectId = null, projectCode = "", embedded = fal
                 <th>Quotation Number</th>
                 <th>Project ID</th>
                 <th>Project Name</th>
+                <th>Customer</th>
                 <th>Status</th>
                 <th>Updated On</th>
                 <th>Updated By</th>
@@ -1564,6 +1692,7 @@ function ProjectCostingPage({ projectId = null, projectCode = "", embedded = fal
                 <th><input className="users-table__filter-input" type="text" placeholder="Filter" value={listColumnFilters.quotation_number ?? ""} onChange={(event) => setListColumnFilters((prev) => ({ ...prev, quotation_number: event.target.value }))} /></th>
                 <th><input className="users-table__filter-input" type="text" placeholder="Filter" value={listColumnFilters.project_code ?? ""} onChange={(event) => setListColumnFilters((prev) => ({ ...prev, project_code: event.target.value }))} /></th>
                 <th><input className="users-table__filter-input" type="text" placeholder="Filter" value={listColumnFilters.project_name ?? ""} onChange={(event) => setListColumnFilters((prev) => ({ ...prev, project_name: event.target.value }))} /></th>
+                <th><input className="users-table__filter-input" type="text" placeholder="Filter" value={listColumnFilters.customer_name ?? ""} onChange={(event) => setListColumnFilters((prev) => ({ ...prev, customer_name: event.target.value }))} /></th>
                 <th><input className="users-table__filter-input" type="text" placeholder="Filter" value={listColumnFilters.status_name ?? ""} onChange={(event) => setListColumnFilters((prev) => ({ ...prev, status_name: event.target.value }))} /></th>
                 <th><input className="users-table__filter-input" type="text" placeholder="Filter" value={listColumnFilters.updated_on ?? ""} onChange={(event) => setListColumnFilters((prev) => ({ ...prev, updated_on: event.target.value }))} /></th>
                 <th><input className="users-table__filter-input" type="text" placeholder="Filter" value={listColumnFilters.updated_by ?? ""} onChange={(event) => setListColumnFilters((prev) => ({ ...prev, updated_by: event.target.value }))} /></th>
@@ -1577,7 +1706,7 @@ function ProjectCostingPage({ projectId = null, projectCode = "", embedded = fal
             <tbody>
               {filteredCostings.length === 0 ? (
                 <tr>
-                  <td colSpan={10} className="project-costing-empty">No project costing records found.</td>
+                  <td colSpan={11} className="project-costing-empty">No project costing records found.</td>
                 </tr>
               ) : filteredCostings.map((row) => {
                 const statusName = row.status_name || row.status || "—";
@@ -1594,6 +1723,7 @@ function ProjectCostingPage({ projectId = null, projectCode = "", embedded = fal
                     <td>{row.quotation_number || "—"}</td>
                     <td>{row.project_code || "—"}</td>
                     <td>{row.project_name || "—"}</td>
+                    <td>{row.customer_name || "—"}</td>
                     <td>
                       <span className={`project-costing-status-badge project-costing-status-badge--${String(statusName).toLowerCase().replace(/\s+/g, '-')}`}>
                         {statusName}
@@ -1605,6 +1735,21 @@ function ProjectCostingPage({ projectId = null, projectCode = "", embedded = fal
                     <td className="project-costing-table__right">{row.planned_order_value ?? "—"}</td>
                     <td className="project-costing-table__center" onClick={(e) => e.stopPropagation()}>
                       <div className="project-costing-row-actions">
+                        <button
+                          type="button"
+                          className="users-action"
+                          style={{ background: "#e0f2fe", color: "#0369a1" }}
+                          title="View Change History"
+                          onClick={() =>
+                            setHistoryModal({
+                              open: true,
+                              objectId: row.id,
+                              label: row.costing_id || `#${row.id}`,
+                            })
+                          }
+                        >
+                          <BsClockHistory aria-hidden="true" />
+                        </button>
                         <button
                           type="button"
                           className="users-action users-action--edit"
@@ -1641,8 +1786,8 @@ function ProjectCostingPage({ projectId = null, projectCode = "", embedded = fal
           deleteCostingModal.checking
             ? "Checking Downstream Links..."
             : deleteCostingModal.canDelete
-            ? "Confirm Delete Project Costing"
-            : "Cannot Delete Project Costing"
+              ? "Confirm Delete Project Costing"
+              : "Cannot Delete Project Costing"
         }
         message={deleteCostingModal.message}
         confirmLabel={
@@ -1768,6 +1913,60 @@ function ProjectCostingPage({ projectId = null, projectCode = "", embedded = fal
           </div>
         ) : null}
       </ConfirmPopupModal>
+
+      <ConfirmPopupModal
+        open={lceUpdateModal.open}
+        title="LCE Cost Changes Detected"
+        type="warning"
+        maxWidth="660px"
+        confirmLabel={lceUpdateModal.applying ? "Updating..." : "Update to Latest LCE"}
+        cancelLabel="Retain Existing Values"
+        confirmDisabled={lceUpdateModal.applying}
+        onCancel={() => setLceUpdateModal({ open: false, costingId: null, discrepancies: [], applying: false })}
+        onConfirm={async () => {
+          if (!lceUpdateModal.costingId) return;
+          setLceUpdateModal((prev) => ({ ...prev, applying: true }));
+          try {
+            const updated = await applyProjectCostingLceUpdates(lceUpdateModal.costingId);
+            const c = updated?.costing || null;
+            if (c) {
+              setEditingCosting(c);
+              setSummaryForm(summaryFormFromCosting(c));
+            }
+            if (Array.isArray(updated?.items)) {
+              setEditingItems(updated.items);
+            }
+            setStatus({ type: "success", message: "Updated costing items with latest LCE values." });
+          } catch (err) {
+            setStatus({ type: "error", message: err?.message || "Failed to update LCE values." });
+          } finally {
+            setLceUpdateModal({ open: false, costingId: null, discrepancies: [], applying: false });
+          }
+        }}
+      >
+        <div style={{ fontSize: "0.88rem", color: "#334155" }}>
+          <p style={{ margin: "0 0 0.55rem" }}>
+            The following item(s) have a different <strong>Latest LCE Cost</strong> in Item Master compared to this costing:
+          </p>
+          <div style={{ maxHeight: "220px", overflowY: "auto", border: "1px solid #e2e8f0", borderRadius: "6px", padding: "0.5rem 0.75rem", background: "#f8fafc" }}>
+            <ul style={{ margin: 0, paddingLeft: "1.1rem" }}>
+              {lceUpdateModal.discrepancies.map((d) => (
+                <li key={d.item_id} style={{ marginBottom: "0.3rem" }}>
+                  <strong>{d.item_code}</strong> ({d.item_name}) — Costing: <strong>{d.old_cost} OMR</strong> → Latest LCE: <strong style={{ color: "#0f766e" }}>{d.new_lce_cost} OMR</strong>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      </ConfirmPopupModal>
+
+      <HistoryModal
+        open={historyModal.open}
+        modelName="ProjectCostingSummaryInfo"
+        objectId={historyModal.objectId}
+        recordLabel={historyModal.label}
+        onClose={() => setHistoryModal({ open: false, objectId: null, label: "" })}
+      />
     </section>
   );
 }

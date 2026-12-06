@@ -11,7 +11,6 @@ from django.views.decorators.http import require_GET, require_http_methods, requ
 
 from ..sub_models import (
     ItemCategory,
-    ItemCodeName,
     LabFurnitureItem,
     UOM,
     ItemType_info,
@@ -44,36 +43,6 @@ def _serialize_category(obj):
     return {
         "id": obj.pk,
         "name": obj.name,
-    }
-
-
-def _serialize_item_code_name(obj):
-    updated_by_user = getattr(obj, "updated_by", None)
-    updated_by_name = ""
-    if updated_by_user:
-        updated_by_name = (
-            getattr(updated_by_user, "get_full_name", lambda: "")()
-            or getattr(updated_by_user, "username", "")
-            or str(updated_by_user)
-        )
-    cat_name = obj.item_category.name if getattr(obj, "item_category_id", None) else ""
-    code = (obj.item_code or "").strip()
-    name = (obj.item_name or "").strip()
-    combined_parts = [p for p in [code, cat_name, name] if p]
-    combined_item = " _ ".join(combined_parts) if combined_parts else "—"
-    return {
-        "id": obj.pk,
-        "item_code": obj.item_code,
-        "item_name": obj.item_name,
-        "item_category_id": getattr(obj, "item_category_id", None),
-        "item_category": cat_name,
-        "procurement_classification": getattr(obj, "procurement_classification", "") or "",
-        "business_criticality": getattr(obj, "business_criticality", "") or "",
-        "label": f"{obj.item_code} - {obj.item_name}",
-        "combined_item": combined_item,
-        "updated_at": getattr(obj, "updated_at", None).isoformat() if getattr(obj, "updated_at", None) else "",
-        "updated_on": getattr(obj, "updated_at", None).strftime("%Y-%m-%d %H:%M:%S") if getattr(obj, "updated_at", None) else "",
-        "updated_by": updated_by_name,
     }
 
 
@@ -119,21 +88,6 @@ def _category_exists_case_insensitive(name):
     return ItemCategory.objects.filter(name__iexact=normalize_text(name)).exists()
 
 
-def _resolve_item_code_name(lookup_id=None, code=None, name=None):
-    if lookup_id not in (None, ""):
-        return ItemCodeName.objects.filter(pk=lookup_id).first()
-
-    normalized_code = _normalize_code(code)
-    if normalized_code:
-        return ItemCodeName.objects.filter(item_code__iexact=normalized_code).first()
-
-    normalized_name = normalize_text(name)
-    if normalized_name:
-        return ItemCodeName.objects.filter(item_name__iexact=normalized_name).first()
-
-    return None
-
-
 def _format_qty_number(val):
     if val in (None, ""):
         return 0
@@ -152,6 +106,7 @@ def _serialize(
     calculated_ordered_qty=None,
     calculated_physical_qty=None,
     calculated_consumed_qty=None,
+    lce_options=None,
 ):
     item_category_id = getattr(obj, "item_category_id", None)
     uom_id = getattr(obj, "uom_id", None)
@@ -176,12 +131,23 @@ def _serialize(
     to_order = total_reqd_dec - physical_plus_ordered
     to_order_including_free_stock = total_reqd_dec + recommended_free_stock - physical_plus_ordered
 
+    opts = lce_options if lce_options is not None else []
+    selected_lce_id = getattr(obj, "selected_lce_estimate_id", None)
+    active_cost = getattr(obj, "active_lce_cost", None)
+    if active_cost is None and opts:
+        active_cost = opts[0].get("lce_cost")
+        if selected_lce_id is None:
+            selected_lce_id = opts[0].get("lce_id")
+    active_cost_str = f"{Decimal(str(active_cost)):.3f}" if active_cost not in (None, "") else ""
+
     return {
         "id": obj.pk,
-        "item_code_ref_id": getattr(obj, "item_code_ref_id", None),
-        "item_name_ref_id": getattr(obj, "item_name_ref_id", None),
         "item_code": obj.item_code,
         "item_name": obj.item_name,
+        "combined_item": f"{obj.item_code} _ {obj.item_category.name if item_category_id else ''} _ {obj.item_name}".strip(" _"),
+        "lce_options": opts,
+        "selected_lce_estimate_id": selected_lce_id,
+        "active_lce_cost": active_cost_str,
         "procurement_classification": getattr(obj, "procurement_classification", "") or "",
         "business_criticality": getattr(obj, "business_criticality", "") or "",
         "item_category": obj.item_category.name if item_category_id else "",
@@ -201,11 +167,11 @@ def _serialize(
         "physical_plus_ordered_qty": _format_qty_number(physical_plus_ordered),
         "physical_qty": _format_qty_number(physical_qty),
         "ordered_qty": _format_qty_number(ordered_qty),
-        "consumed_qty": _format_qty_number(calculated_consumed_qty),
+        "consumed_qty": _format_qty_number(calculated_consumed_qty or 0),
         "total_reqd": _format_qty_number(total_reqd_dec),
         "updated_by": obj.updated_by.username if updated_by_id else "",
         "updated_on": obj.updated_at.isoformat() if getattr(obj, "updated_at", None) else "",
-        "available_qty": str(getattr(obj, "available_qty", 0) or 0),
+        "available_qty": str(physical_qty),
     }
 
 
@@ -255,9 +221,9 @@ def _resolve_item_type(value):
     return ItemType_info.objects.filter(it_name__iexact=raw).first()
 
 
-def _duplicate_exists(item_code_name, item_category, exclude_id=None):
+def _duplicate_exists(item_name, item_category, exclude_id=None):
     qs = LabFurnitureItem.objects.filter(
-        item_name_ref=item_code_name,
+        item_name__iexact=normalize_text(item_name),
         item_category=item_category,
     )
     if exclude_id is not None:
@@ -275,75 +241,149 @@ def list_lab_furniture_item_categories_api_view(request):
     return JsonResponse({"item_categories": [_serialize_category(row) for row in rows]})
 
 
-@require_GET
-def list_item_code_names_api_view(request):
-    not_allowed = _ensure_authenticated(request)
-    if not_allowed:
-        return not_allowed
-
-    rows = ItemCodeName.objects.select_related("item_category", "updated_by").order_by("item_code")
-    return JsonResponse({"item_code_names": [_serialize_item_code_name(row) for row in rows]})
-
-
 @require_POST
 @csrf_protect
-def create_item_code_name_api_view(request):
+def change_item_code_name_lce_api_view(request, pk):
     not_allowed = _ensure_authenticated(request)
     if not_allowed:
         return not_allowed
 
+    obj = LabFurnitureItem.objects.select_related("item_category", "uom", "item_type", "updated_by").filter(pk=pk).first()
+    if not obj:
+        return JsonResponse({"message": "Item master record not found."}, status=404)
+
     payload = _read_json(request)
-    item_code = _normalize_code(payload.get("item_code"))
-    item_name = normalize_text(payload.get("item_name"))
-    item_category = _resolve_category(payload.get("item_category_id", payload.get("item_category")))
-    procurement_classification = normalize_text(payload.get("procurement_classification", "")).upper()
-    business_criticality = normalize_text(payload.get("business_criticality", "")).upper()
+    lce_id = payload.get("lce_estimate_id")
+    raw_cost = payload.get("lce_cost")
+    apply_to_wip = payload.get("apply_to_wip")  # None, True, False
 
-    if not item_code:
-        return JsonResponse({"message": "Item code is required."}, status=400)
-    if not item_name:
-        return JsonResponse({"message": "Item name is required."}, status=400)
-    if not item_category:
-        return JsonResponse({"message": "Item category is required."}, status=400)
-
-    if ItemCodeName.objects.filter(item_code__iexact=item_code).exists():
-        return JsonResponse({"message": "Item code already exists."}, status=400)
-    if ItemCodeName.objects.filter(item_name__iexact=item_name).exists():
-        return JsonResponse({"message": "Item name already exists."}, status=400)
-
-    obj = ItemCodeName(
-        item_code=item_code,
-        item_name=item_name,
-        item_category=item_category,
-        procurement_classification=procurement_classification,
-        business_criticality=business_criticality,
-        updated_by=request.user if getattr(request, "user", None) and request.user.is_authenticated else None,
-    )
+    if raw_cost in (None, ""):
+        return JsonResponse({"message": "LCE cost is required."}, status=400)
     try:
-        obj.save()
-    except IntegrityError:
-        return JsonResponse({"message": "Unable to save item code name."}, status=400)
+        new_cost = Decimal(str(raw_cost)).quantize(Decimal("0.001"))
+    except Exception:
+        return JsonResponse({"message": "Invalid LCE cost."}, status=400)
 
-    return JsonResponse({"success": True, "item_code_name": _serialize_item_code_name(obj)}, status=201)
+    from ..sub_models.lce_estimate import LCEEstimateItem
+    from ..sub_models.project_costing_items_mod import ProjectCostingItemInfo
+    from ..sub_models.project_quotation_items_mod import ProjectQuotationItemInfo
 
+    old_cost_val = obj.active_lce_cost
+    old_cost_str = f"{Decimal(str(old_cost_val)):.3f}" if old_cost_val is not None else "0.000"
 
-def _get_item_code_name_downstream_links(obj):
-    details = []
-
-    # 1. Stock Item Master (LabFurnitureItem)
-    stock_items = list(
-        LabFurnitureItem.objects.filter(Q(item_code_ref=obj) | Q(item_name_ref=obj))
-        .select_related("item_category", "item_code_ref", "item_name_ref")
+    # Trace WIP Project Costing items and WIP Project Quotation items
+    wip_costing_items = list(
+        ProjectCostingItemInfo.objects.select_related(
+            "costing_id", "costing_id__project", "costing_id__project__customer", "costing_id__status"
+        )
+        .filter(item_code__item_code__iexact=obj.item_code)
+        .exclude(costing_id__status__status_name__iexact="Completed")
     )
-    for si in stock_items:
-        c_code = si.item_code_ref.item_code if si.item_code_ref else obj.item_code
-        c_name = si.item_name_ref.item_name if si.item_name_ref else obj.item_name
-        cat_name = si.item_category.name if si.item_category else "Uncategorized"
-        details.append(f"Stock Item Master: [{c_code}] {c_name} (Category: {cat_name})")
+    wip_quotation_items = list(
+        ProjectQuotationItemInfo.objects.select_related(
+            "quotation_number", "quotation_number__project", "quotation_number__project__customer", "quotation_number__status"
+        )
+        .filter(item_code__item_code__iexact=obj.item_code)
+        .exclude(quotation_number__status__status_name__iexact="Completed")
+    )
 
-    stock_item_ids = [si.id for si in stock_items]
+    wip_references = []
+    for ci in wip_costing_items:
+        c_sum = ci.costing_id
+        proj = getattr(c_sum, "project", None)
+        cust = getattr(proj, "customer", None) if proj else None
+        wip_references.append({
+            "type": "Project Costing",
+            "ref": getattr(c_sum, "costing_id", f"Costing #{c_sum.pk}"),
+            "project": f"{getattr(proj, 'project_id', '')} - {getattr(proj, 'project_name', '')}".strip(" -"),
+            "customer": getattr(cust, "name", "") if cust else "",
+            "old_cost": f"{Decimal(str(ci.actual_cost or 0)):.3f}",
+        })
+    for qi in wip_quotation_items:
+        q_sum = qi.quotation_number
+        proj = getattr(q_sum, "project", None)
+        cust = getattr(proj, "customer", None) if proj else None
+        wip_references.append({
+            "type": "Project Quotation",
+            "ref": getattr(q_sum, "quotation_number", f"Quotation #{q_sum.pk}"),
+            "project": f"{getattr(proj, 'project_id', '')} - {getattr(proj, 'project_name', '')}".strip(" -"),
+            "customer": getattr(cust, "name", "") if cust else "",
+            "old_cost": f"{Decimal(str(qi.actual_cost or 0)):.3f}",
+        })
 
-    # 2. Project Quotations (ProjectQuotationItemInfo)
+    if apply_to_wip is None and wip_references:
+        return JsonResponse({
+            "requires_confirmation": True,
+            "item_code": obj.item_code,
+            "item_name": obj.item_name,
+            "old_lce_cost": old_cost_str,
+            "new_lce_cost": f"{new_cost:.3f}",
+            "wip_references": wip_references,
+        })
+
+    obj.selected_lce_estimate_id = int(lce_id) if lce_id not in (None, "") else None
+    obj.active_lce_cost = new_cost
+    obj.updated_by = request.user
+    obj.save(update_fields=["selected_lce_estimate_id", "active_lce_cost", "updated_by", "updated_at"])
+
+    updated_wip_count = 0
+    if apply_to_wip is True:
+        affected_costing_ids = set()
+        for ci in wip_costing_items:
+            qty = Decimal(str(ci.requested_qty or 0))
+            ci.actual_cost = new_cost
+            ci.cost_per_qty = new_cost
+            ci.total_cost = (qty * new_cost).quantize(Decimal("0.001"))
+            ci.save()
+            affected_costing_ids.add(ci.costing_id_id)
+            updated_wip_count += 1
+
+        if affected_costing_ids:
+            from ..sub_models.project_costing_summary_mod import ProjectCostingSummaryInfo
+            for c_sum in ProjectCostingSummaryInfo.objects.filter(pk__in=affected_costing_ids):
+                mat_total = sum(
+                    (Decimal(str(r.total_cost or 0)) for r in c_sum.costing_items.all()),
+                    Decimal("0.000"),
+                )
+                c_sum.total_material_cost = mat_total.quantize(Decimal("0.001"))
+                c_sum.save()
+
+        affected_quotation_ids = set()
+        for qi in wip_quotation_items:
+            qty = Decimal(str(qi.requested_qty or 0))
+            qi.actual_cost = new_cost
+            qi.cost_per_qty = new_cost
+            qi.total_cost = (qty * new_cost).quantize(Decimal("0.001"))
+            qi.save()
+            affected_quotation_ids.add(qi.quotation_number_id)
+            updated_wip_count += 1
+
+        if affected_quotation_ids:
+            from ..sub_models.project_quotation_summary_mod import ProjectQuotationSummaryInfo
+            for q_sum in ProjectQuotationSummaryInfo.objects.filter(pk__in=affected_quotation_ids):
+                q_sum.save()
+
+    lce_opts = [
+        {
+            "lce_id": li.lce_estimate_id,
+            "lce_number": f"LCE_{li.lce_estimate_id:03d}",
+            "lce_cost": f"{Decimal(str(li.lce_cost or 0)).quantize(Decimal('0.001')):.3f}",
+            "label": f"LCE_{li.lce_estimate_id:03d} — {Decimal(str(li.lce_cost or 0)).quantize(Decimal('0.001')):.3f} OMR",
+        }
+        for li in LCEEstimateItem.objects.filter(item_code=obj).order_by("-lce_cost", "-id")
+    ]
+    return JsonResponse({
+        "success": True,
+        "updated_wip_count": updated_wip_count,
+        "item": _serialize(obj, lce_options=lce_opts),
+    })
+
+
+def _get_item_master_downstream_links(obj):
+    details = []
+    stock_item_ids = [obj.pk]
+
+    # 1. Project Quotations (ProjectQuotationItemInfo)
     try:
         from ..sub_models.project_quotation_items_mod import ProjectQuotationItemInfo
         q_filter = Q(item_name__iexact=obj.item_name)
@@ -445,20 +485,6 @@ def _get_item_code_name_downstream_links(obj):
     except Exception:
         pass
 
-    # 8. Item Costing (ItemCostingInfo)
-    try:
-        from ..sub_models.item_costing_mod import ItemCostingInfo
-        ic_items = list(
-            ItemCostingInfo.objects.filter(
-                Q(ic_item_code__iexact=obj.item_code) | Q(ic_item_description__iexact=obj.item_name)
-            ).select_related("ic_project_ref")[:10]
-        )
-        for ici in ic_items:
-            p_id = getattr(ici.ic_project_ref, "project_id", "N/A") if ici.ic_project_ref else "N/A"
-            details.append(f"Item Costing: Project {p_id} | Code: {ici.ic_item_code}")
-    except Exception:
-        pass
-
     # Deduplicate while preserving order
     seen = set()
     deduped = []
@@ -471,16 +497,16 @@ def _get_item_code_name_downstream_links(obj):
 
 
 @require_GET
-def check_item_code_name_downstream_api_view(request, pk):
+def check_lab_furniture_item_downstream_api_view(request, pk):
     not_allowed = _ensure_authenticated(request)
     if not_allowed:
         return not_allowed
 
-    obj = ItemCodeName.objects.select_related("item_category").filter(pk=pk).first()
+    obj = LabFurnitureItem.objects.select_related("item_category").filter(pk=pk).first()
     if not obj:
-        return JsonResponse({"message": "Item code name not found."}, status=404)
+        return JsonResponse({"message": "Item master record not found."}, status=404)
 
-    downstream_links = _get_item_code_name_downstream_links(obj)
+    downstream_links = _get_item_master_downstream_links(obj)
     has_downstream = len(downstream_links) > 0
 
     return JsonResponse({
@@ -489,99 +515,11 @@ def check_item_code_name_downstream_api_view(request, pk):
         "item_code": obj.item_code,
         "item_name": obj.item_name,
         "message": (
-            f"Item Code '{obj.item_code}' ({obj.item_name}) cannot be deleted because it is referenced in {len(downstream_links)} downstream record(s)."
+            f"Item '{obj.item_code}' ({obj.item_name}) cannot be deleted because it is referenced in {len(downstream_links)} downstream record(s)."
             if has_downstream
             else "No downstream dependencies found."
         ),
     })
-
-
-@require_http_methods(["PATCH", "DELETE"])
-@csrf_protect
-def item_code_name_detail_api_view(request, pk):
-    not_allowed = _ensure_authenticated(request)
-    if not_allowed:
-        return not_allowed
-
-    obj = ItemCodeName.objects.select_related("item_category", "updated_by").filter(pk=pk).first()
-    if not obj:
-        return JsonResponse({"message": "Item code name not found."}, status=404)
-
-    if request.method == "DELETE":
-        downstream_links = _get_item_code_name_downstream_links(obj)
-        if downstream_links:
-            return JsonResponse({
-                "has_downstream": True,
-                "message": f"Item Code '{obj.item_code}' ({obj.item_name}) cannot be deleted because it is referenced in {len(downstream_links)} downstream record(s).",
-                "details": downstream_links,
-            }, status=400)
-
-        item_code_str = obj.item_code
-        obj.delete()
-        return JsonResponse({"success": True, "message": f"Item Code '{item_code_str}' deleted successfully."})
-
-    payload = _read_json(request)
-    item_code = _normalize_code(payload.get("item_code", obj.item_code))
-    item_name = normalize_text(payload.get("item_name", obj.item_name))
-
-    category_mode = payload.get("category_mode")
-    rename_category = payload.get("rename_category") or category_mode == "rename"
-
-    if rename_category and obj.item_category:
-        new_cat_name = normalize_text(payload.get("item_category", payload.get("new_category_name", "")))
-        if new_cat_name and new_cat_name.lower() != obj.item_category.name.lower():
-            old_cat_name = obj.item_category.name
-            cat_obj = obj.item_category
-            cat_obj.name = new_cat_name
-            cat_obj.save(update_fields=["name"])
-
-            # Propagate to any models storing category as CharField
-            from ..sub_models.lce_estimate import LCEEstimateItem
-            from ..sub_models.place_stock_order_mod import PlaceStockOrderItem
-            try:
-                LCEEstimateItem.objects.filter(item_category__iexact=old_cat_name).update(item_category=new_cat_name)
-            except Exception:
-                pass
-            try:
-                PlaceStockOrderItem.objects.filter(item_category__iexact=old_cat_name).update(item_category=new_cat_name)
-            except Exception:
-                pass
-            item_category = cat_obj
-        else:
-            item_category = obj.item_category
-    else:
-        item_category = _resolve_category(payload.get("item_category_id", payload.get("item_category", obj.item_category_id)))
-        if item_category and item_category.pk != obj.item_category_id:
-            # Category was changed to another category -> update any linked LabFurnitureItem records too
-            LabFurnitureItem.objects.filter(item_code_ref=obj).update(item_category=item_category)
-
-    if not item_code:
-        return JsonResponse({"message": "Item code is required."}, status=400)
-    if not item_name:
-        return JsonResponse({"message": "Item name is required."}, status=400)
-    if not item_category:
-        return JsonResponse({"message": "Item category is required."}, status=400)
-
-    if ItemCodeName.objects.filter(item_code__iexact=item_code).exclude(pk=obj.pk).exists():
-        return JsonResponse({"message": "Item code already exists."}, status=400)
-    if ItemCodeName.objects.filter(item_name__iexact=item_name).exclude(pk=obj.pk).exists():
-        return JsonResponse({"message": "Item name already exists."}, status=400)
-
-    obj.item_code = item_code
-    obj.item_name = item_name
-    obj.item_category = item_category
-    if getattr(request, "user", None) and request.user.is_authenticated:
-        obj.updated_by = request.user
-    if "procurement_classification" in payload:
-        obj.procurement_classification = normalize_text(payload.get("procurement_classification", "")).upper()
-    if "business_criticality" in payload:
-        obj.business_criticality = normalize_text(payload.get("business_criticality", "")).upper()
-    try:
-        obj.save()
-    except IntegrityError:
-        return JsonResponse({"message": "Unable to save item code name."}, status=400)
-
-    return JsonResponse({"success": True, "item_code_name": _serialize_item_code_name(obj)})
 
 
 @require_POST
@@ -689,15 +627,15 @@ def item_requested_projects_api_view(request, pk):
     pk_str = str(pk).strip()
     if pk_str.isdigit():
         item = (
-            LabFurnitureItem.objects.select_related("item_code_ref", "item_name_ref", "item_category")
+            LabFurnitureItem.objects.select_related("item_category")
             .filter(pk=int(pk_str))
             .first()
         )
     if not item:
         clean_code = pk_str.replace("item-", "").strip()
         item = (
-            LabFurnitureItem.objects.select_related("item_code_ref", "item_name_ref", "item_category")
-            .filter(Q(item_code__iexact=clean_code) | Q(item_code_ref__item_code__iexact=clean_code))
+            LabFurnitureItem.objects.select_related("item_category")
+            .filter(item_code__iexact=clean_code)
             .first()
         )
     if not item:
@@ -724,7 +662,7 @@ def item_ordered_pos_api_view(request, pk):
         return not_allowed
 
     item = (
-        LabFurnitureItem.objects.select_related("item_code_ref", "item_name_ref", "item_category")
+        LabFurnitureItem.objects.select_related("item_category")
         .filter(pk=pk)
         .first()
     )
@@ -814,7 +752,7 @@ def item_consumed_projects_api_view(request, pk):
         return not_allowed
 
     item = (
-        LabFurnitureItem.objects.select_related("item_code_ref", "item_name_ref", "item_category")
+        LabFurnitureItem.objects.select_related("item_category")
         .filter(pk=pk)
         .first()
     )
@@ -948,8 +886,22 @@ def list_lab_furniture_items_api_view(request):
     for row in legacy_consumed_items:
         consumed_totals[row["item_code_id"]] += row["consumed_total"] or Decimal("0")
 
+    from ..sub_models.lce_estimate import LCEEstimateItem
+
+    lce_map = {}
+    for li in LCEEstimateItem.objects.select_related("lce_estimate").order_by("-lce_cost", "-id"):
+        if not li.item_code_id:
+            continue
+        cost_dec = Decimal(str(li.lce_cost or 0)).quantize(Decimal("0.001"))
+        lce_map.setdefault(li.item_code_id, []).append({
+            "lce_id": li.lce_estimate_id,
+            "lce_number": f"LCE_{li.lce_estimate_id:03d}",
+            "lce_cost": f"{cost_dec:.3f}",
+            "label": f"LCE_{li.lce_estimate_id:03d} — {cost_dec:.3f} OMR",
+        })
+
     rows = (
-        LabFurnitureItem.objects.select_related("item_code_ref", "item_name_ref", "item_category", "uom", "item_type", "updated_by")
+        LabFurnitureItem.objects.select_related("item_category", "uom", "item_type", "updated_by")
         .annotate(
             purchased_qty_total=Coalesce(
                 Sum(
@@ -962,7 +914,7 @@ def list_lab_furniture_items_api_view(request):
                 Value(Decimal("0"), output_field=DecimalField(max_digits=14, decimal_places=2)),
             )
         )
-        .order_by("item_category__name", "item_name_ref__item_name")
+        .order_by("item_code", "item_category__name", "item_name")
     )
     return JsonResponse({
         "lab_furniture_items": [
@@ -974,11 +926,11 @@ def list_lab_furniture_items_api_view(request):
                     or po_totals_by_code.get((row.item_code or "").strip().upper(), Decimal("0"))
                 ),
                 calculated_physical_qty=max(
-                    _to_decimal(row.purchased_qty_total, "0")
-                    - consumed_totals.get(row.pk, Decimal("0")),
                     Decimal("0"),
+                    _to_decimal(getattr(row, "purchased_qty_total", 0), "0") - consumed_totals.get(row.pk, Decimal("0")),
                 ),
                 calculated_consumed_qty=consumed_totals.get(row.pk, Decimal("0")),
+                lce_options=lce_map.get(row.pk, []),
             )
             for row in rows
         ]
@@ -995,14 +947,9 @@ def create_lab_furniture_item_api_view(request):
     payload = _read_json(request)
     raw_uom_value = payload.get("uom_id", payload.get("uom"))
     raw_item_type_value = payload.get("item_type_id", payload.get("item_type"))
-    item_code_name = _resolve_item_code_name(
-        lookup_id=payload.get("item_code_ref_id", payload.get("item_name_ref_id")),
-        code=payload.get("item_code"),
-        name=payload.get("item_name"),
-    )
+    item_code = _normalize_code(payload.get("item_code", ""))
+    item_name = normalize_text(payload.get("item_name", ""))
     item_category = _resolve_category(payload.get("item_category_id", payload.get("item_category", "")))
-    if not item_category and item_code_name and getattr(item_code_name, "item_category", None):
-        item_category = item_code_name.item_category
     uom = _resolve_uom(payload.get("uom_id", payload.get("uom")))
     item_type = _resolve_item_type(payload.get("item_type_id", payload.get("item_type")))
     length = _to_decimal(payload.get("length"), "0")
@@ -1019,16 +966,18 @@ def create_lab_furniture_item_api_view(request):
     procurement_classification = normalize_text(payload.get("procurement_classification", "")).upper()
     business_criticality = normalize_text(payload.get("business_criticality", "")).upper()
 
-    if not item_code_name:
-        return JsonResponse({"message": "Valid item code reference is required."}, status=400)
+    if not item_code:
+        return JsonResponse({"message": "Item code is required."}, status=400)
+    if not item_name:
+        return JsonResponse({"message": "Item name is required."}, status=400)
     if not item_category:
         return JsonResponse({"message": "Item category is required."}, status=400)
-    if item_code_name.item_category_id and item_code_name.item_category_id != item_category.id:
-        return JsonResponse({"message": "Selected item code belongs to a different category."}, status=400)
-    if _duplicate_exists(item_code_name, item_category):
+    if _duplicate_exists(item_name, item_category):
         return JsonResponse({"message": "Item already exists in this category."}, status=400)
-    if LabFurnitureItem.objects.filter(item_code_ref=item_code_name).exists():
+    if LabFurnitureItem.objects.filter(item_code__iexact=item_code).exists():
         return JsonResponse({"message": "Item code already exists."}, status=400)
+    if LabFurnitureItem.objects.filter(item_name__iexact=item_name).exists():
+        return JsonResponse({"message": "Item name already exists."}, status=400)
     if raw_uom_value in (None, ""):
         return JsonResponse({"message": "UOM is required."}, status=400)
     if not uom:
@@ -1038,14 +987,9 @@ def create_lab_furniture_item_api_view(request):
     if not item_type:
         return JsonResponse({"message": "Selected Item Type was not found."}, status=400)
 
-    if not procurement_classification and getattr(item_code_name, "procurement_classification", None):
-        procurement_classification = item_code_name.procurement_classification
-    if not business_criticality and getattr(item_code_name, "business_criticality", None):
-        business_criticality = item_code_name.business_criticality
-
     obj = LabFurnitureItem.objects.create(
-        item_code_ref=item_code_name,
-        item_name_ref=item_code_name,
+        item_code=item_code,
+        item_name=item_name,
         item_category=item_category,
         uom=uom,
         item_type=item_type,
@@ -1064,9 +1008,6 @@ def create_lab_furniture_item_api_view(request):
         total_reqd=total_reqd,
         updated_by=request.user,
     )
-    if item_code_name.item_category_id != item_category.id:
-        item_code_name.item_category = item_category
-        item_code_name.save(update_fields=["item_category"])
     return JsonResponse({"success": True, "lab_furniture_item": _serialize(obj)}, status=201)
 
 
@@ -1083,22 +1024,49 @@ def lab_furniture_item_detail_api_view(request, pk):
         return JsonResponse({"message": "Record not found."}, status=404)
 
     if request.method == "DELETE":
+        downstream_links = _get_item_master_downstream_links(obj)
+        if downstream_links:
+            return JsonResponse({
+                "has_downstream": True,
+                "message": f"Item '{obj.item_code}' ({obj.item_name}) cannot be deleted because it is referenced in {len(downstream_links)} downstream record(s).",
+                "details": downstream_links,
+            }, status=400)
         obj.delete()
         return JsonResponse({"success": True, "message": "Deleted."})
 
     payload = _read_json(request)
     raw_uom_value = payload.get("uom_id", payload.get("uom", getattr(obj, "uom_id", None)))
     raw_item_type_value = payload.get("item_type_id", payload.get("item_type", getattr(obj, "item_type_id", None)))
-    item_code_name = _resolve_item_code_name(
-        lookup_id=payload.get("item_code_ref_id", payload.get("item_name_ref_id", getattr(obj, "item_code_ref_id", None))),
-        code=payload.get("item_code", obj.item_code),
-        name=payload.get("item_name", obj.item_name),
-    )
-    item_category = _resolve_category(
-        payload.get("item_category_id", payload.get("item_category", obj.item_category))
-    )
-    if not item_category and item_code_name and getattr(item_code_name, "item_category", None):
-        item_category = item_code_name.item_category
+    item_code = _normalize_code(payload.get("item_code", obj.item_code))
+    item_name = normalize_text(payload.get("item_name", obj.item_name))
+
+    category_mode = payload.get("category_mode")
+    rename_category = payload.get("rename_category") or category_mode == "rename"
+    if rename_category and obj.item_category:
+        new_cat_name = normalize_text(payload.get("item_category", payload.get("new_category_name", "")))
+        if new_cat_name and new_cat_name.lower() != obj.item_category.name.lower():
+            old_cat_name = obj.item_category.name
+            cat_obj = obj.item_category
+            cat_obj.name = new_cat_name
+            cat_obj.save(update_fields=["name"])
+            from ..sub_models.lce_estimate import LCEEstimateItem
+            from ..sub_models.place_stock_order_mod import PlaceStockOrderItem
+            try:
+                LCEEstimateItem.objects.filter(item_category__iexact=old_cat_name).update(item_category=new_cat_name)
+            except Exception:
+                pass
+            try:
+                PlaceStockOrderItem.objects.filter(item_category__iexact=old_cat_name).update(item_category=new_cat_name)
+            except Exception:
+                pass
+            item_category = cat_obj
+        else:
+            item_category = obj.item_category
+    else:
+        item_category = _resolve_category(
+            payload.get("item_category_id", payload.get("item_category", obj.item_category))
+        )
+
     current_uom_id = getattr(obj, "uom_id", None)
     uom = _resolve_uom(payload.get("uom_id", payload.get("uom", current_uom_id)))
     current_item_type_id = getattr(obj, "item_type_id", None)
@@ -1115,16 +1083,18 @@ def lab_furniture_item_detail_api_view(request, pk):
     to_order_qty = total_reqd - physical_plus_ordered_qty
     to_order_qty_including_free_stock = total_reqd + recommended_free_stock_qty - physical_plus_ordered_qty
 
-    if not item_code_name:
-        return JsonResponse({"message": "Valid item code reference is required."}, status=400)
+    if not item_code:
+        return JsonResponse({"message": "Item code is required."}, status=400)
+    if not item_name:
+        return JsonResponse({"message": "Item name is required."}, status=400)
     if not item_category:
         return JsonResponse({"message": "Item category is required."}, status=400)
-    if item_code_name.item_category_id and item_code_name.item_category_id != item_category.id:
-        return JsonResponse({"message": "Selected item code belongs to a different category."}, status=400)
-    if _duplicate_exists(item_code_name, item_category, exclude_id=obj.pk):
+    if _duplicate_exists(item_name, item_category, exclude_id=obj.pk):
         return JsonResponse({"message": "Item already exists in this category."}, status=400)
-    if LabFurnitureItem.objects.filter(item_code_ref=item_code_name).exclude(pk=obj.pk).exists():
+    if LabFurnitureItem.objects.filter(item_code__iexact=item_code).exclude(pk=obj.pk).exists():
         return JsonResponse({"message": "Item code already exists."}, status=400)
+    if LabFurnitureItem.objects.filter(item_name__iexact=item_name).exclude(pk=obj.pk).exists():
+        return JsonResponse({"message": "Item name already exists."}, status=400)
     if raw_uom_value in (None, ""):
         return JsonResponse({"message": "UOM is required."}, status=400)
     if not uom:
@@ -1134,8 +1104,8 @@ def lab_furniture_item_detail_api_view(request, pk):
     if not item_type:
         return JsonResponse({"message": "Selected Item Type was not found."}, status=400)
 
-    obj.item_code_ref = item_code_name
-    obj.item_name_ref = item_code_name
+    obj.item_code = item_code
+    obj.item_name = item_name
     obj.item_category = item_category
     obj.uom = uom
     obj.item_type = item_type
@@ -1156,7 +1126,89 @@ def lab_furniture_item_detail_api_view(request, pk):
         obj.business_criticality = normalize_text(payload.get("business_criticality", "")).upper()
     obj.updated_by = request.user
     obj.save()
-    if item_code_name.item_category_id != item_category.id:
-        item_code_name.item_category = item_category
-        item_code_name.save(update_fields=["item_category"])
     return JsonResponse({"success": True, "lab_furniture_item": _serialize(obj)})
+
+
+@require_GET
+def item_costing_cost_preview_api_view(request):
+    na = _ensure_authenticated(request)
+    if na:
+        return na
+
+    from ..sub_models.stock_purchase import StockPurchaseItem
+    from ..utils.project_quotation_costs import resolve_lce_cost_for_item
+
+    item_code = normalize_text(request.GET.get("item_code", "")).upper()
+    try:
+        qty = max(int(request.GET.get("qty", 0) or 0), 0)
+    except (TypeError, ValueError):
+        qty = 0
+    if not item_code:
+        return JsonResponse({"message": "item_code query param is required."}, status=400)
+
+    costs = []
+    for lce_val, unit_price in StockPurchaseItem.objects.filter(
+        item_code__item_code__iexact=item_code
+    ).values_list("lce_cost", "unit_price"):
+        resolved = _to_decimal(lce_val, Decimal("0"))
+        if resolved <= Decimal("0"):
+            resolved = _to_decimal(unit_price, Decimal("0"))
+        costs.append(resolved)
+
+    if costs:
+        cost_max = max(costs)
+        cost_min = min(costs)
+        avg_cost = (cost_max + cost_min) / Decimal("2")
+    else:
+        cost_max = Decimal("0")
+        cost_min = Decimal("0")
+        avg_cost = Decimal("0")
+
+    purchase_item = (
+        StockPurchaseItem.objects.select_related("uom", "item_code", "item_code__uom")
+        .filter(item_code__item_code__iexact=item_code)
+        .order_by("-updated_at", "-id")
+        .first()
+    )
+    item_master = (
+        LabFurnitureItem.objects.select_related("uom")
+        .filter(item_code__iexact=item_code)
+        .first()
+    )
+
+    purchase_uom = getattr(item_master, "uom", None) if item_master else None
+    if not purchase_uom and purchase_item:
+        purchase_uom = getattr(purchase_item, "uom", None)
+    purchase_uom_id = getattr(purchase_uom, "pk", None) if purchase_uom else None
+    uom_label = ""
+    if purchase_uom_id and purchase_uom:
+        if purchase_uom.name and purchase_uom.symbol:
+            uom_label = f"{purchase_uom.name} ({purchase_uom.symbol})"
+        else:
+            uom_label = purchase_uom.symbol or purchase_uom.name or ""
+
+    lce_cost = resolve_lce_cost_for_item(item_code)
+    effective_cost = lce_cost if lce_cost > Decimal("0") else avg_cost
+    total_price = (effective_cost * Decimal(str(qty))).quantize(Decimal("0.01"))
+
+    return JsonResponse(
+        {
+            "item_code": item_code,
+            "qty": qty,
+            "lce_cost": str(lce_cost),
+            "cost_max": str(cost_max),
+            "cost_min": str(cost_min),
+            "cost": str(effective_cost),
+            "total_price": str(total_price),
+            "purchase_qty": str(
+                (purchase_item.purchase_qty if purchase_item.purchase_qty > 0 else purchase_item.quantity)
+                if purchase_item else "0"
+            ),
+            "purchase_uom": uom_label,
+            "purchase_uom_id": purchase_uom_id,
+            "purchase_length": str(item_master.length) if item_master else "0",
+            "purchase_width": str(item_master.width) if item_master else "0",
+            "purchase_height": str(item_master.height) if item_master else "0",
+            "purchase_volume": str(item_master.volume) if item_master else "0",
+        }
+    )

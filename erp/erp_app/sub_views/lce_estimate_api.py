@@ -115,26 +115,30 @@ def _sum_item_total_price(item_ids):
     return total
 
 
+def _item_lca_unit_cost(item):
+    """Return per-unit LCA cost (OMR, 3 decimals) for a StockPurchaseItem linked to LCA."""
+    if not getattr(item, "lca_actuals_id", None):
+        return Decimal("0.000")
+    qty = Decimal(str(item.purchase_qty or item.quantity or 0))
+    lca_total = Decimal(str(getattr(item, "lca_cost", 0) or 0))
+    if qty > 0 and lca_total > 0:
+        return (lca_total / qty).quantize(Decimal("0.001"))
+    return Decimal("0.000")
+
+
 def _calculate_item_purchase_stats(item_master):
     rows = list(
         StockPurchaseItem.objects.filter(
             Q(item_code=item_master) |
-            Q(item_code__item_code_ref__item_code__iexact=item_master.item_code)
-        ).select_related("item_category", "vendor_detail").order_by("-updated_at", "-id")
+            Q(item_code__item_code__iexact=item_master.item_code),
+            lca_actuals__isnull=False,
+        ).select_related("item_category", "vendor_detail", "lca_actuals").order_by("-updated_at", "-id")
     )
-    costs = []
-    for r in rows:
-        if r.unit_price not in (None, "") and Decimal(str(r.unit_price)) > 0:
-            costs.append(Decimal(str(r.unit_price)).quantize(Decimal("0.01")))
-        elif r.unit_price not in (None, ""):
-            costs.append(Decimal(str(r.unit_price)).quantize(Decimal("0.01")))
-        elif r.total_price and (r.purchase_qty or r.quantity) > 0:
-            received_qty = Decimal(str(r.purchase_qty or r.quantity))
-            costs.append((Decimal(str(r.total_price)) / received_qty).quantize(Decimal("0.01")))
-    positive_costs = [c for c in costs if c > Decimal("0.00")]
+    costs = [_item_lca_unit_cost(r) for r in rows]
+    positive_costs = [c for c in costs if c > Decimal("0.000")]
     final_costs = positive_costs if positive_costs else costs
-    min_cost = min(final_costs) if final_costs else Decimal("0.00")
-    max_cost = max(final_costs) if final_costs else Decimal("0.00")
+    min_cost = min(final_costs) if final_costs else Decimal("0.000")
+    max_cost = max(final_costs) if final_costs else Decimal("0.000")
     actual_cost = max_cost
     return {
         "id": item_master.id,
@@ -165,13 +169,13 @@ def check_lce_item_wip_usage(item_code_input, item_id=None):
         if code_str.isdigit():
             item = LabFurnitureItem.objects.filter(pk=int(code_str)).first()
         if not item:
-            item = LabFurnitureItem.objects.filter(item_code_ref__item_code__iexact=code_str).first()
+            item = LabFurnitureItem.objects.filter(item_code__iexact=code_str).first()
 
     code_val = item.item_code if item else code_str
     if item:
-        item_q = Q(item_code=item) | Q(item_code__item_code_ref__item_code__iexact=code_val)
+        item_q = Q(item_code=item) | Q(item_code__item_code__iexact=code_val)
     elif code_val:
-        item_q = Q(item_code__item_code_ref__item_code__iexact=code_val)
+        item_q = Q(item_code__item_code__iexact=code_val)
     else:
         return []
 
@@ -247,7 +251,7 @@ def _save_lce_items(estimate, items_payload):
         if item_id and str(item_id).isdigit():
             master_item = LabFurnitureItem.objects.filter(pk=int(item_id)).first()
         if not master_item and item_id:
-            master_item = LabFurnitureItem.objects.filter(item_code_ref__item_code__iexact=str(item_id).strip()).first()
+            master_item = LabFurnitureItem.objects.filter(item_code__iexact=str(item_id).strip()).first()
         if not master_item:
             continue
 
@@ -255,27 +259,13 @@ def _save_lce_items(estimate, items_payload):
         if master_item.pk in seen_item_ids:
             raise ValidationError(f"Duplicate item '{item_code_display}' in items list. Each item code can only be linked once.")
         seen_item_ids.add(master_item.pk)
-
-        # Ensure this item is not already linked to another LCE estimate
-        other_link = (
-            LCEEstimateItem.objects.filter(item_code=master_item)
-            .exclude(lce_estimate=estimate)
-            .select_related("lce_estimate")
-            .first()
-        )
-        if other_link:
-            raise ValidationError(
-                f"Item '{item_code_display}' is already linked to LCE #{other_link.lce_estimate_id}. "
-                f"An item code can only be linked to one LCE."
-            )
-
         validated_items.append((master_item, row))
 
     # 2. Guard: if this estimate is already saved in the database,
     # prevent removing any item that is used in WIP project quotations or costings.
     if estimate.pk:
         existing_items = list(
-            LCEEstimateItem.objects.filter(lce_estimate=estimate).select_related("item_code__item_code_ref")
+            LCEEstimateItem.objects.filter(lce_estimate=estimate).select_related("item_code")
         )
         if existing_items:
             payload_codes = set()
@@ -504,7 +494,7 @@ def _serialize(obj):
     settled_total = sum((Decimal(str(row.value or 0)) for row in settlements), Decimal("0"))
     pending_total = ex_works_total - settled_total
     estimate_items = list(
-        obj.items.select_related("item_code__item_code_ref", "item_code__item_category").all()
+        obj.items.select_related("item_code", "item_code__item_category").all()
     )
     master_ids = [it.item_code_id for it in estimate_items if it.item_code_id]
     purchase_costs_by_master = {}
@@ -662,7 +652,7 @@ def lce_estimate_meta_api_view(request):
             "label": f"{row.item_code} - {row.item_name}",
             "linked_lce_id": linked_lce_items.get(str(row.id), {}).get("lce_id"),
         }
-        for row in LabFurnitureItem.objects.select_related("item_code_ref", "item_name_ref", "item_category").order_by("item_code_ref__item_code")
+        for row in LabFurnitureItem.objects.select_related("item_category").order_by("item_code")
     ]
     stock_purchases = []
     for sp in StockPurchaseVendorDetail.objects.select_related("vendor").prefetch_related("items").order_by("-id"):
@@ -710,7 +700,7 @@ def lce_items_api_view(request):
         if str(code_val).isdigit():
             item = LabFurnitureItem.objects.filter(pk=int(code_val)).first()
         if not item:
-            item = LabFurnitureItem.objects.filter(item_code_ref__item_code__iexact=str(code_val).strip()).first()
+            item = LabFurnitureItem.objects.filter(item_code__iexact=str(code_val).strip()).first()
         if not item:
             continue
         if item.id in seen_ids:
@@ -736,16 +726,16 @@ def lce_purchase_history_api_view(request, item_code):
     if item_str.isdigit():
         item = LabFurnitureItem.objects.filter(pk=int(item_str)).first()
     if not item:
-        item = LabFurnitureItem.objects.filter(item_code_ref__item_code__iexact=item_str).first()
+        item = LabFurnitureItem.objects.filter(item_code__iexact=item_str).first()
 
     if item:
-        query = Q(item_code=item) | Q(item_code__item_code_ref__item_code__iexact=item.item_code)
+        query = Q(item_code=item) | Q(item_code__item_code__iexact=item.item_code)
     else:
-        query = Q(item_code__item_code_ref__item_code__iexact=item_str) | Q(item_name__iexact=item_str)
+        query = Q(item_code__item_code__iexact=item_str) | Q(item_name__iexact=item_str)
 
     rows = (
-        StockPurchaseItem.objects.filter(query)
-        .select_related("item_category", "item_code__item_code_ref", "vendor_detail__vendor")
+        StockPurchaseItem.objects.filter(query, lca_actuals__isnull=False)
+        .select_related("item_category", "item_code", "vendor_detail__vendor", "lca_actuals")
         .order_by("-updated_at", "-id")
     )
 
@@ -760,15 +750,9 @@ def lce_purchase_history_api_view(request, item_code):
         elif r.vendor_detail:
             supplier_name = str(r.vendor_detail)
 
-        if r.unit_price not in (None, ""):
-            cost = Decimal(str(r.unit_price)).quantize(Decimal("0.01"))
-        elif r.total_price and (r.purchase_qty or r.quantity) > 0:
-            received_qty = Decimal(str(r.purchase_qty or r.quantity))
-            cost = (Decimal(str(r.total_price)) / received_qty).quantize(Decimal("0.01"))
-        else:
-            cost = Decimal("0.00")
+        cost = _item_lca_unit_cost(r)
 
-        sp_num = f"SPV{r.vendor_detail_id:04d}" if r.vendor_detail_id else ""
+        sp_num = f"LCA_{r.lca_actuals_id:03d}" if r.lca_actuals_id else (f"SPV{r.vendor_detail_id:04d}" if r.vendor_detail_id else "")
         raw_grn = str(r.grn_number or "").strip()
         if raw_grn and not raw_grn.upper().startswith("GRN"):
             raw_grn = f"GRN{r.pk:04d}"
@@ -1039,13 +1023,13 @@ def delete_lce_item_api_view(request):
             if item_id and item_id.isdigit():
                 item = LabFurnitureItem.objects.filter(pk=int(item_id)).first()
             if not item and item_code:
-                item = LabFurnitureItem.objects.filter(item_code_ref__item_code__iexact=item_code).first()
+                item = LabFurnitureItem.objects.filter(item_code__iexact=item_code).first()
             if item:
                 LCEEstimateItem.objects.filter(lce_estimate=estimate, item_code=item).delete()
             elif item_code:
                 LCEEstimateItem.objects.filter(
                     lce_estimate=estimate,
-                    item_code__item_code_ref__item_code__iexact=item_code,
+                    item_code__item_code__iexact=item_code,
                 ).delete()
 
     return JsonResponse({

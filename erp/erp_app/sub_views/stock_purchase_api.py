@@ -80,7 +80,7 @@ def _resolve_item_master(value):
     raw = normalize_text(value).upper()
     if not raw:
         return None
-    return LabFurnitureItem.objects.select_related("item_category", "uom", "item_type").filter(item_code_ref__item_code__iexact=raw).first()
+    return LabFurnitureItem.objects.select_related("item_category", "uom", "item_type").filter(item_code__iexact=raw).first()
 
 
 def _resolve_item_master_from_category_and_name(item_category, item_name):
@@ -92,7 +92,7 @@ def _resolve_item_master_from_category_and_name(item_category, item_name):
 
     qs = LabFurnitureItem.objects.select_related("item_category", "uom", "item_type").filter(
         item_category=item_category,
-        item_name_ref__item_name__iexact=normalized_name,
+        item_name__iexact=normalized_name,
     ).order_by("id")
 
     # Keep backward compatibility by auto-resolving only deterministic mappings.
@@ -262,7 +262,7 @@ def _resolve_item_master_by_code_or_id(item_code):
         return None
     if normalized.isdigit():
         return LabFurnitureItem.objects.filter(pk=int(normalized)).first()
-    return LabFurnitureItem.objects.filter(item_code_ref__item_code__iexact=normalized).first()
+    return LabFurnitureItem.objects.filter(item_code__iexact=normalized).first()
 
 
 def _purchase_items_for_item_master(item_master):
@@ -275,7 +275,7 @@ def _purchase_items_for_item_master(item_master):
     if code_value:
         return list(
             qs.filter(
-                Q(item_code=item_master) | Q(item_code__item_code_ref__item_code__iexact=code_value)
+                Q(item_code=item_master) | Q(item_code__item_code__iexact=code_value)
             )
             .order_by("vendor_detail__invoice_date", "id")
             .distinct()
@@ -359,7 +359,7 @@ def sync_purchase_item_consumed_quantities(purchase_item_ids, *, refresh_master=
         if purchase_item.item_code_id:
             changed_master_ids.add(purchase_item.item_code_id)
     if refresh_master and changed_master_ids:
-        _update_master_stock_quantities(changed_master_ids)
+        sync_all_master_item_physical_qty()
     return consumed_by_id
 
 
@@ -502,7 +502,7 @@ def stock_purchase_item_consumed_projects_api_view(request, pk):
 
     purchase_item = (
         StockPurchaseItem.objects.select_related(
-            "item_code__item_code_ref",
+            "item_code",
             "item_category",
         )
         .filter(pk=pk)
@@ -588,8 +588,8 @@ def stock_purchase_item_consumed_projects_api_view(request, pk):
     )
     item_master = purchase_item.item_code
     item_code = (
-        item_master.item_code_ref.item_code
-        if item_master and item_master.item_code_ref
+        item_master.item_code
+        if item_master and item_master.item_code
         else ""
     )
 
@@ -796,7 +796,7 @@ def _sync_lce_cost_on_purchase(saved_items):
 
         all_purchases = StockPurchaseItem.objects.filter(
             Q(item_code=item_master)
-            | Q(item_code__item_code_ref__item_code__iexact=item_master.item_code)
+            | Q(item_code__item_code__iexact=item_master.item_code)
         )
         costs = []
         for r in all_purchases:
@@ -855,7 +855,7 @@ def _sync_lce_cost_on_purchase(saved_items):
                         )
 
                 # Update downstream WIP Project Quotations and Project Costings
-                item_q = Q(item_code=item_master) | Q(item_code__item_code_ref__item_code__iexact=item_master.item_code)
+                item_q = Q(item_code=item_master) | Q(item_code__item_code__iexact=item_master.item_code)
                 for qi in ProjectQuotationItemInfo.objects.filter(
                     item_q,
                     quotation_number__status__status_name__iexact="Work In Progress",
@@ -1018,56 +1018,29 @@ def _first_duplicate_code_for_invoice(invoice_number, items_payload, exclude_pur
 
 def sync_all_master_item_physical_qty():
     """
-    Recalculates available physical stock from received and consumed GRN quantities,
-    then updates the related order recommendation totals.
+    Recalculates physical_qty on all LabFurnitureItem records based on
+    total purchased quantity from StockPurchaseItem records (GRNs),
+    and updates physical_plus_ordered_qty, to_order_qty, and
+    to_order_qty_including_free_stock.
     """
-    purchase_item_ids = list(
-        StockPurchaseItem.objects.filter(item_code__isnull=False).values_list("id", flat=True)
-    )
-    sync_purchase_item_consumed_quantities(purchase_item_ids, refresh_master=False)
-    _update_master_stock_quantities()
-
-
-def _update_master_stock_quantities(item_master_ids=None):
-    purchase_items = StockPurchaseItem.objects.filter(item_code__isnull=False)
-    if item_master_ids is not None:
-        purchase_items = purchase_items.filter(item_code_id__in=item_master_ids)
-
+    from django.db.models import Sum
     purchased_by_item = dict(
-        purchase_items.values("item_code_id")
-        .annotate(tot=Sum("purchase_qty"))
-        .values_list("item_code_id", "tot")
-    )
-    consumed_by_item = dict(
-        purchase_items.values("item_code_id")
+        StockPurchaseItem.objects.filter(item_code__isnull=False)
+        .values("item_code_id")
         .annotate(tot=Sum("quantity"))
         .values_list("item_code_id", "tot")
     )
     purchased_by_code = dict(
-        purchase_items.filter(item_code__item_code_ref__isnull=False)
-        .values("item_code__item_code_ref__item_code")
-        .annotate(tot=Sum("purchase_qty"))
-        .values_list("item_code__item_code_ref__item_code", "tot")
-    )
-    consumed_by_code = dict(
-        purchase_items.filter(item_code__item_code_ref__isnull=False)
-        .values("item_code__item_code_ref__item_code")
+        StockPurchaseItem.objects.filter(item_code__isnull=False)
+        .values("item_code__item_code")
         .annotate(tot=Sum("quantity"))
-        .values_list("item_code__item_code_ref__item_code", "tot")
+        .values_list("item_code__item_code", "tot")
     )
 
-    all_masters = LabFurnitureItem.objects.select_related("item_code_ref")
-    if item_master_ids is not None:
-        all_masters = all_masters.filter(pk__in=item_master_ids)
+    all_masters = LabFurnitureItem.objects.all()
     for m in all_masters:
-        code = m.item_code_ref.item_code.strip().upper() if m.item_code_ref else ""
-        purchased_qty = purchased_by_item.get(m.id) or (
-            purchased_by_code.get(code) if code else None
-        ) or Decimal("0")
-        consumed_qty = consumed_by_item.get(m.id) or (
-            consumed_by_code.get(code) if code else None
-        ) or Decimal("0")
-        new_phys = max(purchased_qty - consumed_qty, Decimal("0"))
+        code = m.item_code.strip().upper() if m.item_code else ""
+        new_phys = purchased_by_item.get(m.id) or (purchased_by_code.get(code) if code else None) or Decimal("0")
 
         ord_qty = Decimal(str(m.ordered_qty or 0))
         tot_req = Decimal(str(m.total_reqd or 0))
@@ -1197,7 +1170,6 @@ def create_stock_purchase_api_view(request):
             from .place_stock_order_api import update_po_status_from_grn
             update_po_status_from_grn(po)
         sync_all_master_item_physical_qty()
-        lce_cost_updates = _sync_lce_cost_on_purchase(saved_items)
     except ValueError as exc:
         obj.delete()
         return JsonResponse({"message": str(exc)}, status=400)
@@ -1208,7 +1180,7 @@ def create_stock_purchase_api_view(request):
 def _get_stock_purchase_downstream_details(obj):
     details = []
     purchase_items = list(
-        obj.items.select_related("item_code__item_code_ref", "lce_estimate", "lca_actuals").all()
+        obj.items.select_related("item_code", "lce_estimate", "lca_actuals").all()
     )
     purchase_item_ids = [sp.id for sp in purchase_items]
     master_item_ids = [sp.item_code_id for sp in purchase_items if sp.item_code_id]
@@ -1231,7 +1203,7 @@ def _get_stock_purchase_downstream_details(obj):
     if purchase_item_ids:
         allocs = (
             ProjectCostingItemAllocation.objects.filter(purchase_item_id__in=purchase_item_ids)
-            .select_related("costing_item__costing_id__project", "purchase_item__item_code__item_code_ref")[:20]
+            .select_related("costing_item__costing_id__project", "purchase_item__item_code")[:20]
         )
         for alloc in allocs:
             ci = getattr(alloc, "costing_item", None)
@@ -1455,7 +1427,6 @@ def stock_purchase_detail_api_view(request, pk):
             if old_po and old_po != obj.purchase_order:
                 update_po_status_from_grn(old_po)
             sync_all_master_item_physical_qty()
-            lce_cost_updates = _sync_lce_cost_on_purchase(saved_items)
         except ValueError as exc:
             return JsonResponse({"message": str(exc)}, status=400)
 

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import Select from "react-select";
+import PageLoader from "../components/PageLoader";
 import {
   BsChevronDown,
   BsChevronRight,
@@ -691,9 +692,6 @@ function LCEAddPage() {
   const addItemSelectOptions = useMemo(
     () =>
       itemMasterOptions.map((o) => {
-        const isLinkedOther = Boolean(
-          o.linked_lce_id && String(o.linked_lce_id) !== String(lceId || "")
-        );
         const isAlreadyInTable = items.some(
           (it) =>
             (it.item_code_id && String(it.item_code_id) === String(o.value)) ||
@@ -702,19 +700,15 @@ function LCEAddPage() {
               it.item_code.trim().toUpperCase() === o.item_code.trim().toUpperCase())
         );
         const baseLabel = `${o.item_code || ""}${o.item_category ? ` _ ${o.item_category}` : ""}${o.item_name ? ` _ ${o.item_name}` : ""}`;
-        const statusTag = isLinkedOther
-          ? ` [Linked in LCE #${o.linked_lce_id}]`
-          : isAlreadyInTable
-          ? " [Already added]"
-          : "";
+        const statusTag = isAlreadyInTable ? " [Already added]" : "";
         return {
           ...o,
           label: `${baseLabel}${statusTag}`,
-          isLinkedOther,
+          isLinkedOther: false,
           isAlreadyInTable,
         };
       }),
-    [itemMasterOptions, items, lceId]
+    [itemMasterOptions, items]
   );
 
   const validateManualItemSelection = (selectedId) => {
@@ -733,13 +727,6 @@ function LCEAddPage() {
     );
     if (isAlreadyInTable) {
       return `Duplicate item "${master.item_code}" — this item code is already added in this LCE.`;
-    }
-
-    if (
-      master.linked_lce_id &&
-      String(master.linked_lce_id) !== String(lceId || "")
-    ) {
-      return `Item "${master.item_code}" is already linked to LCE #${master.linked_lce_id}. An item code can only be linked to one LCE.`;
     }
 
     return "";
@@ -790,7 +777,7 @@ function LCEAddPage() {
         actual_cost: toFixed(actualVal, 2),
         quantity: qtyStr,
         total_cost: totalCostStr,
-        lce_cost: toFixed(actualVal * toNumber(form.cost_factor), 2),
+        lce_cost: toFixed(actualVal * toNumber(form.cost_factor), 3),
       },
     ]);
     setNextItemRowId((prev) => prev + 1);
@@ -899,7 +886,7 @@ function LCEAddPage() {
           min_cost: newMin,
           actual_cost: newActual,
           total_cost: toFixed(costVal * qtyVal, 2),
-          lce_cost: toFixed(costVal * toNumber(form.cost_factor), 2),
+          lce_cost: toFixed(costVal * toNumber(form.cost_factor), 3),
         };
       })
     );
@@ -923,7 +910,7 @@ function LCEAddPage() {
           max_cost: newMax,
           actual_cost: newActual,
           total_cost: toFixed(costVal * qtyVal, 2),
-          lce_cost: toFixed(costVal * toNumber(form.cost_factor), 2),
+          lce_cost: toFixed(costVal * toNumber(form.cost_factor), 3),
         };
       })
     );
@@ -940,7 +927,7 @@ function LCEAddPage() {
           ...row,
           actual_cost: value,
           total_cost: toFixed(costVal * qtyVal, 2),
-          lce_cost: toFixed(costVal * toNumber(form.cost_factor), 2),
+          lce_cost: toFixed(costVal * toNumber(form.cost_factor), 3),
         };
       })
     );
@@ -1012,7 +999,7 @@ function LCEAddPage() {
                 actual_cost: actualCost,
                 quantity: row.quantity || "1",
                 total_cost: toFixed(costVal * getRowQuantity({ quantity: row.quantity || "1" }), 2),
-                lce_cost: toFixed(costVal * toNumber(form.cost_factor), 2),
+                lce_cost: toFixed(costVal * toNumber(form.cost_factor), 3),
               }
             : row
         )
@@ -1127,7 +1114,7 @@ function LCEAddPage() {
           actual_cost: actualCost,
           quantity: "1",
           total_cost: toFixed(toNumber(actualCost) * 1, 2),
-          lce_cost: toFixed(toNumber(actualCost) * toNumber(form.cost_factor), 2),
+          lce_cost: toFixed(toNumber(actualCost) * toNumber(form.cost_factor), 3),
         });
       });
 
@@ -1465,21 +1452,8 @@ function LCEAddPage() {
 
   return (
     <section className="lce-page-container">
-      {status ? (
-        <p
-          className={`users-status ${
-            status.includes("successfully")
-              ? "users-status--success"
-              : "users-status--error"
-          }`}
-          style={{ maxWidth: "580px", width: "100%", margin: "0 auto 1rem" }}
-        >
-          {status}
-        </p>
-      ) : null}
-
       {loading ? (
-        <p className="users-status">Loading LCE details...</p>
+        <PageLoader label="Loading..." />
       ) : (
         <form
           onSubmit={(e) => {
@@ -1488,551 +1462,6 @@ function LCEAddPage() {
           }}
           style={{ width: "100%", display: "flex", flexDirection: "column", alignItems: "center" }}
         >
-          {/* ========= CARD 1: Add/Edit LCE ========= */}
-          <Card className="lce-card mb-3">
-            <CardHeader>
-              <h2>Add/Edit LCE</h2>
-              {lceId ? (
-                <span className="vendor-card__badge">
-                  <BsPencilSquare aria-hidden="true" /> Editing #{lceId}
-                </span>
-              ) : null}
-            </CardHeader>
-            <CardBody>
-              <div className="lce-fields-grid">
-
-                  {/* ── Header: LCE ID + Currency ── */}
-                  <div className="lce-field-pair">
-                    <label className="lce-label">LCE Number</label>
-                    <div className="lce-input">
-                      <input
-                        type="text"
-                        className="form-control"
-                        value={lceId ? formatLceId(lceId) : "Auto-generated"}
-                        disabled
-                        readOnly
-                      />
-                    </div>
-                  </div>
-
-                  <div className="lce-field-pair">
-                    <label className="lce-label">Foreign Currency</label>
-                    <div className="lce-input">
-                      <select
-                        className="form-control"
-                        value={form["foreign_currency_id"] || ""}
-                        onChange={(e) =>
-                          handleChange("foreign_currency_id", e.target.value)
-                        }
-                      >
-                        <option value="">Select currency</option>
-                        {currencyOptions.map((o) => (
-                          <option key={o.value} value={o.value}>
-                            {o.label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-
-                  {/* 1. EX WORKS MATERIAL COST (FOREIGN CURRENCY) */}
-                  <div className="lce-field-pair">
-                    <label className="lce-label">
-                      {withForeignCurrencyLabel("ex_works_material_cost", "EX WORKS MATERIAL COST")}
-                    </label>
-                    <div className="lce-input">
-                      <input
-                        type="number"
-                        step="any"
-                        className="form-control"
-                        value={form["ex_works_material_cost"]}
-                        disabled={items.length > 0}
-                        readOnly={items.length > 0}
-                        onChange={(e) => handleChange("ex_works_material_cost", e.target.value)}
-                      />
-                    </div>
-                  </div>
-
-                  {/* 2. PACKING CHARGES (FOREIGN CURRENCY) */}
-                  <div className="lce-field-pair">
-                    <label className="lce-label">
-                      {withForeignCurrencyLabel("packing_charges", "PACKING CHARGES")}
-                    </label>
-                    <div className="lce-input">
-                      <input
-                        type="number"
-                        step="any"
-                        className="form-control"
-                        value={form["packing_charges"]}
-                        onChange={(e) => handleChange("packing_charges", e.target.value)}
-                      />
-                    </div>
-                  </div>
-
-                  {/* 3. DOCUMENTATION CHARGES (FOREIGN CURRENCY) */}
-                  <div className="lce-field-pair">
-                    <label className="lce-label">
-                      {withForeignCurrencyLabel("documentation", "DOCUMENTATION CHARGES")}
-                    </label>
-                    <div className="lce-input">
-                      <input
-                        type="number"
-                        step="any"
-                        className="form-control"
-                        value={form["documentation"]}
-                        onChange={(e) => handleChange("documentation", e.target.value)}
-                      />
-                    </div>
-                  </div>
-
-                  {/* 4–6. ANY OTHER CHARGES (FOREIGN CURRENCY) */}
-                  {OTHER_CHARGE_FIELDS.map(([key, label, typeKey], idx) => (
-                    <div key={key} className="lce-field-pair">
-                      <label className="lce-label">
-                        {withForeignCurrencyLabel(key, `ANY OTHER CHARGES (${idx + 1})`)}
-                      </label>
-                      <div className="lce-input">
-                        <div className="lce-charge-control-row">
-                          <select
-                            className="form-control"
-                            value={form[typeKey] || ""}
-                            onChange={(e) => handleChange(typeKey, e.target.value)}
-                          >
-                            <option value="">Select charge type</option>
-                            {chargeTypeOptions.map((o) => (
-                              <option key={`${typeKey}-${o.value}`} value={o.value}>
-                                {o.label}
-                              </option>
-                            ))}
-                          </select>
-                          <button
-                            type="button"
-                            className="crud-add-btn lce-btn-add-type"
-                            onClick={() => handleChargeTypeAdd(typeKey)}
-                            title="Add charge type"
-                          >+</button>
-                          <input
-                            type="number"
-                            step="any"
-                            className="form-control"
-                            value={form[key]}
-                            disabled={!form[typeKey]}
-                            onChange={(e) => handleChange(key, e.target.value)}
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-
-                  {/* 7. TOTAL SUPPLIER PRICE (FOREIGN CURRENCY) */}
-                  <div className="lce-field-pair lce-field-pair--blue">
-                    <label className="lce-label">
-                      {withForeignCurrencyLabel("total_supplier_price", "TOTAL SUPPLIER PRICE")}
-                    </label>
-                    <div className="lce-input">
-                      <input
-                        type="number"
-                        className="form-control"
-                        value={form["total_supplier_price"]}
-                        disabled
-                        readOnly
-                      />
-                    </div>
-                  </div>
-
-                  {/* 8. ADVANCE PAYMENT VALUE (FOREIGN CURRENCY) */}
-                  <div className="lce-field-pair">
-                    <label className="lce-label">
-                      {withForeignCurrencyLabel("advance_payment_value", "ADVANCE PAYMENT VALUE")}
-                    </label>
-                    <div className="lce-input">
-                      <input
-                        type="number"
-                        step="any"
-                        className="form-control"
-                        value={form["advance_payment_value"]}
-                        onChange={(e) => handleChange("advance_payment_value", e.target.value)}
-                      />
-                    </div>
-                  </div>
-
-                  {/* 9. BANK EXCHANGE RATE - ADVANCE PAYMENT */}
-                  <div className="lce-field-pair">
-                    <label className="lce-label">BANK EXCHANGE RATE - ADVANCE PAYMENT</label>
-                    <div className="lce-input">
-                      <input
-                        type="number"
-                        step="any"
-                        className="form-control lce-input--red"
-                        value={form["bank_exchange_rate"]}
-                        onChange={(e) => handleChange("bank_exchange_rate", e.target.value)}
-                      />
-                    </div>
-                  </div>
-
-                  {/* 10. ADVANCE PAYMENT VALUE (OMR) */}
-                  <div className="lce-field-pair lce-field-pair--blue">
-                    <label className="lce-label">ADVANCE PAYMENT VALUE (OMR)</label>
-                    <div className="lce-input">
-                      <input
-                        type="number"
-                        className="form-control"
-                        value={form["advance_payment_value_omr"]}
-                        disabled
-                        readOnly
-                      />
-                    </div>
-                  </div>
-
-                  {/* 11. BALANCE PAYMENT VALUE (FOREIGN CURRENCY) */}
-                  <div className="lce-field-pair">
-                    <label className="lce-label">
-                      {withForeignCurrencyLabel("balance_payment_value", "BALANCE PAYMENT VALUE")}
-                    </label>
-                    <div className="lce-input">
-                      <input
-                        type="number"
-                        step="any"
-                        className="form-control"
-                        value={form["balance_payment_value"]}
-                        disabled
-                        readOnly
-                      />
-                    </div>
-                  </div>
-
-                  {/* 12. BANK EXCHANGE RATE - BALANCE PAYMENT */}
-                  <div className="lce-field-pair">
-                    <label className="lce-label">BANK EXCHANGE RATE - BALANCE PAYMENT</label>
-                    <div className="lce-input">
-                      <input
-                        type="number"
-                        step="any"
-                        className="form-control lce-input--green"
-                        value={form["bank_exchange_rate_balance"]}
-                        onChange={(e) => handleChange("bank_exchange_rate_balance", e.target.value)}
-                      />
-                    </div>
-                  </div>
-
-                  {/* 13. BALANCE PAYMENT VALUE (OMR) */}
-                  <div className="lce-field-pair lce-field-pair--blue">
-                    <label className="lce-label">BALANCE PAYMENT VALUE (OMR)</label>
-                    <div className="lce-input">
-                      <input
-                        type="number"
-                        className="form-control"
-                        value={form["balance_payment_value_omr"]}
-                        disabled
-                        readOnly
-                      />
-                    </div>
-                  </div>
-
-                  {/* 14. TOTAL SUPPLIER PRICE (OMR) */}
-                  <div className="lce-field-pair lce-field-pair--dark">
-                    <label className="lce-label">TOTAL SUPPLIER PRICE (OMR)</label>
-                    <div className="lce-input">
-                      <input
-                        type="number"
-                        className="form-control"
-                        value={form["total_supplier_price_omr"]}
-                        disabled
-                        readOnly
-                      />
-                    </div>
-                  </div>
-
-                  {/* 15. BANK MUSCAT CHARGE - ADVANCE PAYMENT */}
-                  <div className="lce-field-pair">
-                    <label className="lce-label">BANK MUSCAT CHARGE - ADVANCE PAYMENT</label>
-                    <div className="lce-input">
-                      <input
-                        type="number"
-                        step="any"
-                        className="form-control"
-                        value={form["bank_muscat_charge_advance_payment"]}
-                        onChange={(e) => handleChange("bank_muscat_charge_advance_payment", e.target.value)}
-                      />
-                    </div>
-                  </div>
-
-                  {/* 16. BANK MUSCAT CHARGE - BALANCE PAYMENT */}
-                  <div className="lce-field-pair">
-                    <label className="lce-label">BANK MUSCAT CHARGE - BALANCE PAYMENT</label>
-                    <div className="lce-input">
-                      <input
-                        type="number"
-                        step="any"
-                        className="form-control"
-                        value={form["bank_muscat_charge_balance_payment"]}
-                        onChange={(e) => handleChange("bank_muscat_charge_balance_payment", e.target.value)}
-                      />
-                    </div>
-                  </div>
-
-                  {/* 17. FREIGHT CHARGE */}
-                  <div className="lce-field-pair">
-                    <label className="lce-label">FREIGHT CHARGE</label>
-                    <div className="lce-input">
-                      <input
-                        type="number"
-                        step="any"
-                        className="form-control lce-input--red"
-                        value={form["freight_charge"]}
-                        onChange={(e) => handleChange("freight_charge", e.target.value)}
-                      />
-                    </div>
-                  </div>
-
-                  {/* 18. CUSTOMS DUTY (OMR) */}
-                  <div className="lce-field-pair">
-                    <label className="lce-label">CUSTOMS DUTY (OMR)</label>
-                    <div className="lce-input">
-                      <input
-                        type="number"
-                        step="any"
-                        className="form-control lce-input--red"
-                        value={form["customs_duty_omr"]}
-                        onChange={(e) => handleChange("customs_duty_omr", e.target.value)}
-                      />
-                    </div>
-                  </div>
-
-                  {/* 19. OMAN CUSTOMS BOE CHARGE (OMR) */}
-                  <div className="lce-field-pair">
-                    <label className="lce-label">OMAN CUSTOMS BOE CHARGE (OMR)</label>
-                    <div className="lce-input">
-                      <input
-                        type="number"
-                        step="any"
-                        className="form-control"
-                        value={form["oman_customs_boe_charge_omr"]}
-                        onChange={(e) => handleChange("oman_customs_boe_charge_omr", e.target.value)}
-                      />
-                    </div>
-                  </div>
-
-                  {/* 20. ROP CUSTOMS INSPECTION CHARGE */}
-                  <div className="lce-field-pair">
-                    <label className="lce-label">ROP CUSTOMS INSPECTION CHARGE</label>
-                    <div className="lce-input">
-                      <input
-                        type="number"
-                        step="any"
-                        className="form-control lce-input--green"
-                        value={form["rop_customs_inspection_charge"]}
-                        onChange={(e) => handleChange("rop_customs_inspection_charge", e.target.value)}
-                      />
-                    </div>
-                  </div>
-
-                  {/* 21. UNLOADING CHARGE @ MUSCAT STORES (1) */}
-                  <div className="lce-field-pair">
-                    <label className="lce-label">UNLOADING CHARGE @ MUSCAT STORES (1)</label>
-                    <div className="lce-input">
-                      <input
-                        type="number"
-                        step="any"
-                        className="form-control"
-                        value={form["unloading_charge_muscat_stores_1"]}
-                        onChange={(e) => handleChange("unloading_charge_muscat_stores_1", e.target.value)}
-                      />
-                    </div>
-                  </div>
-
-                  {/* 22. UNLOADING CHARGE @ MUSCAT STORES (2) */}
-                  <div className="lce-field-pair">
-                    <label className="lce-label">UNLOADING CHARGE @ MUSCAT STORES (2)</label>
-                    <div className="lce-input">
-                      <input
-                        type="number"
-                        step="any"
-                        className="form-control"
-                        value={form["unloading_charge_muscat_stores_2"]}
-                        onChange={(e) => handleChange("unloading_charge_muscat_stores_2", e.target.value)}
-                      />
-                    </div>
-                  </div>
-
-                  {/* 23. LOADING CHARGE @ MUSCAT STORES AT THE TIME OF CUSTOMER DELIVERY */}
-                  <div className="lce-field-pair">
-                    <label className="lce-label">LOADING CHARGE @ MUSCAT STORES AT THE TIME OF CUSTOMER DELIVERY</label>
-                    <div className="lce-input">
-                      <input
-                        type="number"
-                        step="any"
-                        className="form-control"
-                        value={form["loading_charge_muscat_stores_delivery"]}
-                        onChange={(e) => handleChange("loading_charge_muscat_stores_delivery", e.target.value)}
-                      />
-                    </div>
-                  </div>
-
-                  {/* ── Summary Totals ── */}
-                  <div className="lce-field-pair lce-field-pair--dark mt-3">
-                    <label className="lce-label">TOTAL (OMR)</label>
-                    <div className="lce-input">
-                      <input
-                        type="number"
-                        className="form-control"
-                        value={form["total"]}
-                        disabled
-                        readOnly
-                      />
-                    </div>
-                  </div>
-
-                  <div className="lce-field-pair lce-field-pair--dark">
-                    <label className="lce-label">COST FACTOR</label>
-                    <div className="lce-input">
-                      <input
-                        type="number"
-                        className="form-control"
-                        value={form["cost_factor"]}
-                        disabled
-                        readOnly
-                      />
-                    </div>
-                  </div>
-
-                </div>{/* /lce-fields-grid */}
-            </CardBody>
-          </Card>
-
-          {/* ========== ACCORDION 1: Payment History (Default Closed) ========== */}
-          <Card className="lce-card mb-3 lce-accordion-card">
-            <CardHeader
-              className="lce-accordion-header"
-              onClick={() => setPaymentHistoryOpen((prev) => !prev)}
-            >
-              <div className="lce-accordion-title">
-                <span className="lce-accordion-icon">
-                  {paymentHistoryOpen ? <BsChevronDown /> : <BsChevronRight />}
-                </span>
-                <h3>Payment History</h3>
-                {settlementRowsWithValue.length > 0 && (
-                  <span className="vendor-card__badge" style={{ fontSize: "0.75rem", padding: "0.15rem 0.5rem" }}>
-                    {settlementRowsWithValue.length} record{settlementRowsWithValue.length === 1 ? "" : "s"}
-                  </span>
-                )}
-              </div>
-              <div onClick={(e) => e.stopPropagation()}>
-                <button
-                  type="button"
-                  className="crud-add-btn"
-                  onClick={() => {
-                    setPaymentHistoryOpen(true);
-                    addSettlementRow();
-                  }}
-                >
-                  + Add Settlement
-                </button>
-              </div>
-            </CardHeader>
-            {paymentHistoryOpen && (
-              <CardBody>
-                <p
-                  style={{
-                    marginTop: 0,
-                    marginBottom: "0.75rem",
-                    fontSize: "0.8rem",
-                    color: "#64748b",
-                  }}
-                >
-                  Final Value (OMR) = Factor x Amount.
-                </p>
-              <div className="card-table-wrap">
-                <table className="users-table">
-                  <thead>
-                    <tr>
-                      <th>Payment Date</th>
-                      <th>{`Payment Amount (${selectedForeignCurrencyCode})`}</th>
-                      <th>BANK EXCHANGE RATE</th>
-                      <th>Amount (OMR)</th>
-                      <th>Action</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {settlementRowsWithValue.map((row) => (
-                      <tr key={row.rowId}>
-                        <td>
-                          <input
-                            type="date"
-                            className="form-control"
-                            value={row.settlement_date}
-                            onChange={(e) =>
-                              handleSettlementChange(
-                                row.rowId,
-                                "settlement_date",
-                                e.target.value
-                              )
-                            }
-                          />
-                        </td>
-                        <td>
-                          <input
-                            type="number"
-                            step="any"
-                            className="form-control"
-                            value={row.payment_amount}
-                            onChange={(e) =>
-                              handleSettlementChange(
-                                row.rowId,
-                                "payment_amount",
-                                e.target.value
-                              )
-                            }
-                          />
-                        </td>
-                        <td>
-                          <input
-                            type="number"
-                            step="any"
-                            className="form-control"
-                            value={row.factor}
-                            onChange={(e) =>
-                              handleSettlementChange(
-                                row.rowId,
-                                "factor",
-                                e.target.value
-                              )
-                            }
-                            aria-label="BANK EXCHANGE RATE"
-                          />
-                        </td>
-                        <td>
-                          <input
-                            type="number"
-                            className="form-control"
-                            value={toFixed(
-                              toNumber(row.payment_amount) * toNumber(row.factor),
-                              2
-                            )}
-                            readOnly
-                            disabled
-                          />
-                        </td>
-                        <td>
-                          <button
-                            type="button"
-                            className="crud-add-btn crud-add-btn--neutral"
-                            style={{ padding: "0.25rem 0.65rem", fontSize: "0.78rem" }}
-                            onClick={() => handleRequestRemoveSettlement(row)}
-                            disabled={settlementRowsWithValue.length <= 1}
-                          >
-                            Remove
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </CardBody>
-          )}
-        </Card>
-
         {/* ========== ACCORDION 2: Linked Item Codes & Purchase Cost History (Default Closed) ========== */}
         <Card className="lce-card lce-card--items mb-3 lce-accordion-card">
           <CardHeader
@@ -2065,227 +1494,6 @@ function LCEAddPage() {
           </CardHeader>
           {itemsAccordionOpen && (
             <CardBody>
-              {/* Multi-item selector bar */}
-              <div className="mb-3">
-                <label
-                  className="col-form-label"
-                  style={{
-                    fontWeight: 600,
-                    display: "block",
-                    marginBottom: "0.25rem",
-                  }}
-                >
-                  Select Item Code(s)
-                </label>
-                <div className="d-flex gap-2 align-items-center">
-                  <div style={{ flex: 1, position: "relative" }}>
-                    <details
-                      className="costing-selector-details"
-                      style={{ width: "100%" }}
-                    >
-                      <summary
-                        className="form-control"
-                        style={{
-                          cursor: "pointer",
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "space-between",
-                        }}
-                      >
-                        <span
-                          style={{
-                            overflow: "hidden",
-                            textOverflow: "ellipsis",
-                            whiteSpace: "nowrap",
-                          }}
-                        >
-                          {selectedItemCodesLabel}
-                        </span>
-                        <span>▼</span>
-                      </summary>
-                      <div
-                        className="costing-selector-menu"
-                        style={{
-                          width: "100%",
-                          zIndex: 100,
-                          maxHeight: "300px",
-                          overflowY: "auto",
-                        }}
-                      >
-                        <div
-                          className="costing-inline-actions costing-inline-actions--compact"
-                          style={{ padding: "0.5rem" }}
-                        >
-                          <input
-                            type="text"
-                            className="form-control"
-                            placeholder="Search item code or name..."
-                            value={itemSearchText}
-                            onChange={(e) => setItemSearchText(e.target.value)}
-                            onClick={(e) => e.stopPropagation()}
-                            style={{ marginBottom: "0.5rem", fontSize: "0.85rem" }}
-                          />
-                          <div className="d-flex gap-2">
-                            <button
-                              type="button"
-                              className="crud-add-btn"
-                              onClick={() =>
-                                setSelectedItemCodeKeys(
-                                  itemMasterOptions
-                                    .filter((o) => {
-                                      if (
-                                        itemSearchText &&
-                                        !o.label.toLowerCase().includes(itemSearchText.toLowerCase())
-                                      ) {
-                                        return false;
-                                      }
-                                      const isLinkedOther = Boolean(
-                                        o.linked_lce_id && String(o.linked_lce_id) !== String(lceId || "")
-                                      );
-                                      const isAlreadyInTable = items.some(
-                                        (it) =>
-                                          (it.item_code_id && String(it.item_code_id) === String(o.value)) ||
-                                          (it.item_code && it.item_code === o.item_code)
-                                      );
-                                      return !isLinkedOther && !isAlreadyInTable;
-                                    })
-                                    .map((o) => o.value)
-                                )
-                              }
-                            >
-                              Select All Filtered
-                            </button>
-                            <button
-                              type="button"
-                              className="crud-add-btn crud-add-btn--neutral"
-                              onClick={() => setSelectedItemCodeKeys([])}
-                            >
-                              Clear
-                            </button>
-                          </div>
-                        </div>
-                        {itemMasterOptions
-                          .filter(
-                            (o) =>
-                              !itemSearchText ||
-                              o.label
-                                .toLowerCase()
-                                .includes(itemSearchText.toLowerCase())
-                          )
-                          .map((o) => {
-                            const isLinkedOther = Boolean(
-                              o.linked_lce_id && String(o.linked_lce_id) !== String(lceId || "")
-                            );
-                            const isAlreadyInTable = items.some(
-                              (it) =>
-                                (it.item_code_id && String(it.item_code_id) === String(o.value)) ||
-                                (it.item_code && it.item_code === o.item_code)
-                            );
-                            const isDisabled = isLinkedOther || isAlreadyInTable;
-
-                            return (
-                              <label
-                                key={o.value}
-                                className="costing-selector-option"
-                                style={{
-                                  display: "flex",
-                                  alignItems: "center",
-                                  justifyContent: "space-between",
-                                  gap: "0.5rem",
-                                  padding: "0.4rem 0.6rem",
-                                  cursor: isDisabled ? "not-allowed" : "pointer",
-                                  backgroundColor: isLinkedOther
-                                    ? "#fef2f2"
-                                    : isAlreadyInTable
-                                    ? "#f8fafc"
-                                    : undefined,
-                                  opacity: isDisabled ? 0.72 : 1,
-                                }}
-                                title={
-                                  isLinkedOther
-                                    ? `Already linked to LCE #${o.linked_lce_id}. An item code can only be linked to one LCE.`
-                                    : isAlreadyInTable
-                                    ? "Already added to this LCE table."
-                                    : ""
-                                }
-                              >
-                                <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", flex: 1, minWidth: 0 }}>
-                                  <input
-                                    type="checkbox"
-                                    checked={selectedItemCodeKeys.includes(o.value)}
-                                    disabled={isDisabled}
-                                    onChange={() => !isDisabled && toggleItemCodeKey(o.value)}
-                                  />
-                                  <span
-                                    style={{
-                                      fontSize: "0.85rem",
-                                      color: isLinkedOther ? "#991b1b" : "#1e293b",
-                                    }}
-                                  >
-                                    {o.label}
-                                  </span>
-                                </div>
-                                {isLinkedOther ? (
-                                  <span
-                                    style={{
-                                      fontSize: "0.72rem",
-                                      fontWeight: 600,
-                                      color: "#b91c1c",
-                                      backgroundColor: "#fee2e2",
-                                      border: "1px solid #fecaca",
-                                      padding: "0.1rem 0.45rem",
-                                      borderRadius: "4px",
-                                      whiteSpace: "nowrap",
-                                    }}
-                                  >
-                                    Linked in LCE #{o.linked_lce_id}
-                                  </span>
-                                ) : isAlreadyInTable ? (
-                                  <span
-                                    style={{
-                                      fontSize: "0.72rem",
-                                      fontWeight: 600,
-                                      color: "#047857",
-                                      backgroundColor: "#d1fae5",
-                                      border: "1px solid #a7f3d0",
-                                      padding: "0.1rem 0.45rem",
-                                      borderRadius: "4px",
-                                      whiteSpace: "nowrap",
-                                    }}
-                                  >
-                                    Added
-                                  </span>
-                                ) : null}
-                              </label>
-                            );
-                          })}
-                      </div>
-                    </details>
-                  </div>
-                  <button
-                    type="button"
-                    className="crud-add-btn"
-                    onClick={handleAddMultiSelectedItems}
-                    disabled={!selectedItemCodeKeys.length}
-                    style={{ height: "36px", whiteSpace: "nowrap" }}
-                  >
-                    Add Selected Items
-                  </button>
-                </div>
-                <small
-                  className="costing-inline-note"
-                  style={{
-                    display: "block",
-                    marginTop: "0.35rem",
-                    color: "#64748b",
-                    fontSize: "0.8rem",
-                  }}
-                >
-                  <strong style={{ color: "#0f172a" }}>Policy:</strong> One item code can be linked to <strong>one LCE only</strong> (items already linked to another LCE cannot be selected). One item code may be linked across multiple LCAs.
-                  Select multiple item codes. Auto-fetches min &amp; max cost from purchases.
-                </small>
-              </div>
-
               {/* Items Table */}
               <div className="card-table-wrap">
                 {items.length === 0 ? (
@@ -2746,8 +1954,553 @@ function LCEAddPage() {
           )}
         </Card>
 
+          {/* ========= CARD 1: Add/Edit LCE ========= */}
+          <Card className="lce-card mb-3">
+            <CardHeader>
+              <h2>Add/Edit LCE</h2>
+              {lceId ? (
+                <span className="vendor-card__badge">
+                  <BsPencilSquare aria-hidden="true" /> Editing #{lceId}
+                </span>
+              ) : null}
+            </CardHeader>
+            <CardBody>
+              <div className="lce-fields-grid">
+
+                  {/* ── Header: LCE ID + Currency ── */}
+                  <div className="lce-field-pair">
+                    <label className="lce-label">LCE Number</label>
+                    <div className="lce-input">
+                      <input
+                        type="text"
+                        className="form-control"
+                        value={lceId ? formatLceId(lceId) : "Auto-generated"}
+                        disabled
+                        readOnly
+                      />
+                    </div>
+                  </div>
+
+                  <div className="lce-field-pair">
+                    <label className="lce-label">Foreign Currency</label>
+                    <div className="lce-input">
+                      <select
+                        className="form-control"
+                        value={form["foreign_currency_id"] || ""}
+                        onChange={(e) =>
+                          handleChange("foreign_currency_id", e.target.value)
+                        }
+                      >
+                        <option value="">Select currency</option>
+                        {currencyOptions.map((o) => (
+                          <option key={o.value} value={o.value}>
+                            {o.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  {/* 1. EX WORKS MATERIAL COST (FOREIGN CURRENCY) */}
+                  <div className="lce-field-pair">
+                    <label className="lce-label">
+                      {withForeignCurrencyLabel("ex_works_material_cost", "EX WORKS MATERIAL COST")}
+                    </label>
+                    <div className="lce-input">
+                      <input
+                        type="number"
+                        step="any"
+                        className="form-control"
+                        value={form["ex_works_material_cost"]}
+                        disabled={items.length > 0}
+                        readOnly={items.length > 0}
+                        onChange={(e) => handleChange("ex_works_material_cost", e.target.value)}
+                      />
+                    </div>
+                  </div>
+
+                  {/* 2. PACKING CHARGES (FOREIGN CURRENCY) */}
+                  <div className="lce-field-pair">
+                    <label className="lce-label">
+                      {withForeignCurrencyLabel("packing_charges", "PACKING CHARGES")}
+                    </label>
+                    <div className="lce-input">
+                      <input
+                        type="number"
+                        step="any"
+                        className="form-control"
+                        value={form["packing_charges"]}
+                        onChange={(e) => handleChange("packing_charges", e.target.value)}
+                      />
+                    </div>
+                  </div>
+
+                  {/* 3. DOCUMENTATION CHARGES (FOREIGN CURRENCY) */}
+                  <div className="lce-field-pair">
+                    <label className="lce-label">
+                      {withForeignCurrencyLabel("documentation", "DOCUMENTATION CHARGES")}
+                    </label>
+                    <div className="lce-input">
+                      <input
+                        type="number"
+                        step="any"
+                        className="form-control"
+                        value={form["documentation"]}
+                        onChange={(e) => handleChange("documentation", e.target.value)}
+                      />
+                    </div>
+                  </div>
+
+                  {/* 4–6. ANY OTHER CHARGES (FOREIGN CURRENCY) */}
+                  {OTHER_CHARGE_FIELDS.map(([key, label, typeKey], idx) => (
+                    <div key={key} className="lce-field-pair">
+                      <label className="lce-label">
+                        {withForeignCurrencyLabel(key, `ANY OTHER CHARGES (${idx + 1})`)}
+                      </label>
+                      <div className="lce-input">
+                        <div className="lce-charge-control-row">
+                          <select
+                            className="form-control"
+                            value={form[typeKey] || ""}
+                            onChange={(e) => handleChange(typeKey, e.target.value)}
+                          >
+                            <option value="">Select charge type</option>
+                            {chargeTypeOptions.map((o) => (
+                              <option key={`${typeKey}-${o.value}`} value={o.value}>
+                                {o.label}
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            className="crud-add-btn lce-btn-add-type"
+                            onClick={() => handleChargeTypeAdd(typeKey)}
+                            title="Add charge type"
+                          >+</button>
+                          <input
+                            type="number"
+                            step="any"
+                            className="form-control"
+                            value={form[key]}
+                            disabled={!form[typeKey]}
+                            onChange={(e) => handleChange(key, e.target.value)}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+
+                  {/* 7. TOTAL SUPPLIER PRICE (FOREIGN CURRENCY) */}
+                  <div className="lce-field-pair lce-field-pair--blue">
+                    <label className="lce-label">
+                      {withForeignCurrencyLabel("total_supplier_price", "TOTAL SUPPLIER PRICE")}
+                    </label>
+                    <div className="lce-input">
+                      <input
+                        type="number"
+                        className="form-control"
+                        value={form["total_supplier_price"]}
+                        disabled
+                        readOnly
+                      />
+                    </div>
+                  </div>
+
+                  {/* 8. ADVANCE PAYMENT VALUE (FOREIGN CURRENCY) */}
+                  <div className="lce-field-pair">
+                    <label className="lce-label">
+                      {withForeignCurrencyLabel("advance_payment_value", "ADVANCE PAYMENT VALUE")}
+                    </label>
+                    <div className="lce-input">
+                      <input
+                        type="number"
+                        step="any"
+                        className="form-control"
+                        value={form["advance_payment_value"]}
+                        onChange={(e) => handleChange("advance_payment_value", e.target.value)}
+                      />
+                    </div>
+                  </div>
+
+                  {/* 9. BANK EXCHANGE RATE - ADVANCE PAYMENT */}
+                  <div className="lce-field-pair">
+                    <label className="lce-label">BANK EXCHANGE RATE - ADVANCE PAYMENT</label>
+                    <div className="lce-input">
+                      <input
+                        type="number"
+                        step="any"
+                        className="form-control lce-input--red"
+                        value={form["bank_exchange_rate"]}
+                        onChange={(e) => handleChange("bank_exchange_rate", e.target.value)}
+                      />
+                    </div>
+                  </div>
+
+                  {/* 10. ADVANCE PAYMENT VALUE (OMR) */}
+                  <div className="lce-field-pair lce-field-pair--blue">
+                    <label className="lce-label">ADVANCE PAYMENT VALUE (OMR)</label>
+                    <div className="lce-input">
+                      <input
+                        type="number"
+                        className="form-control"
+                        value={form["advance_payment_value_omr"]}
+                        disabled
+                        readOnly
+                      />
+                    </div>
+                  </div>
+
+                  {/* 11. BALANCE PAYMENT VALUE (FOREIGN CURRENCY) */}
+                  <div className="lce-field-pair">
+                    <label className="lce-label">
+                      {withForeignCurrencyLabel("balance_payment_value", "BALANCE PAYMENT VALUE")}
+                    </label>
+                    <div className="lce-input">
+                      <input
+                        type="number"
+                        step="any"
+                        className="form-control"
+                        value={form["balance_payment_value"]}
+                        disabled
+                        readOnly
+                      />
+                    </div>
+                  </div>
+
+                  {/* 12. BANK EXCHANGE RATE - BALANCE PAYMENT */}
+                  <div className="lce-field-pair">
+                    <label className="lce-label">BANK EXCHANGE RATE - BALANCE PAYMENT</label>
+                    <div className="lce-input">
+                      <input
+                        type="number"
+                        step="any"
+                        className="form-control lce-input--green"
+                        value={form["bank_exchange_rate_balance"]}
+                        onChange={(e) => handleChange("bank_exchange_rate_balance", e.target.value)}
+                      />
+                    </div>
+                  </div>
+
+                  {/* 13. BALANCE PAYMENT VALUE (OMR) */}
+                  <div className="lce-field-pair lce-field-pair--blue">
+                    <label className="lce-label">BALANCE PAYMENT VALUE (OMR)</label>
+                    <div className="lce-input">
+                      <input
+                        type="number"
+                        className="form-control"
+                        value={form["balance_payment_value_omr"]}
+                        disabled
+                        readOnly
+                      />
+                    </div>
+                  </div>
+
+                  {/* 14. TOTAL SUPPLIER PRICE (OMR) */}
+                  <div className="lce-field-pair lce-field-pair--dark">
+                    <label className="lce-label">TOTAL SUPPLIER PRICE (OMR)</label>
+                    <div className="lce-input">
+                      <input
+                        type="number"
+                        className="form-control"
+                        value={form["total_supplier_price_omr"]}
+                        disabled
+                        readOnly
+                      />
+                    </div>
+                  </div>
+
+                  {/* 15. BANK MUSCAT CHARGE - ADVANCE PAYMENT */}
+                  <div className="lce-field-pair">
+                    <label className="lce-label">BANK MUSCAT CHARGE - ADVANCE PAYMENT</label>
+                    <div className="lce-input">
+                      <input
+                        type="number"
+                        step="0.001"
+                        className="form-control"
+                        value={form["bank_muscat_charge_advance_payment"]}
+                        onChange={(e) => handleChange("bank_muscat_charge_advance_payment", e.target.value)}
+                      />
+                    </div>
+                  </div>
+
+                  {/* 16. BANK MUSCAT CHARGE - BALANCE PAYMENT */}
+                  <div className="lce-field-pair">
+                    <label className="lce-label">BANK MUSCAT CHARGE - BALANCE PAYMENT</label>
+                    <div className="lce-input">
+                      <input
+                        type="number"
+                        step="0.001"
+                        className="form-control"
+                        value={form["bank_muscat_charge_balance_payment"]}
+                        onChange={(e) => handleChange("bank_muscat_charge_balance_payment", e.target.value)}
+                      />
+                    </div>
+                  </div>
+
+                  {/* 17. FREIGHT CHARGE */}
+                  <div className="lce-field-pair">
+                    <label className="lce-label">FREIGHT CHARGE</label>
+                    <div className="lce-input">
+                      <input
+                        type="number"
+                        step="0.001"
+                        className="form-control lce-input--red"
+                        value={form["freight_charge"]}
+                        onChange={(e) => handleChange("freight_charge", e.target.value)}
+                      />
+                    </div>
+                  </div>
+
+                  {/* 18. CUSTOMS DUTY (OMR) */}
+                  <div className="lce-field-pair">
+                    <label className="lce-label">CUSTOMS DUTY (OMR)</label>
+                    <div className="lce-input">
+                      <input
+                        type="number"
+                        step="0.001"
+                        className="form-control lce-input--red"
+                        value={form["customs_duty_omr"]}
+                        onChange={(e) => handleChange("customs_duty_omr", e.target.value)}
+                      />
+                    </div>
+                  </div>
+
+                  {/* 19. OMAN CUSTOMS BOE CHARGE (OMR) */}
+                  <div className="lce-field-pair">
+                    <label className="lce-label">OMAN CUSTOMS BOE CHARGE (OMR)</label>
+                    <div className="lce-input">
+                      <input
+                        type="number"
+                        step="0.001"
+                        className="form-control"
+                        value={form["oman_customs_boe_charge_omr"]}
+                        onChange={(e) => handleChange("oman_customs_boe_charge_omr", e.target.value)}
+                      />
+                    </div>
+                  </div>
+
+                  {/* 20. ROP CUSTOMS INSPECTION CHARGE */}
+                  <div className="lce-field-pair">
+                    <label className="lce-label">ROP CUSTOMS INSPECTION CHARGE</label>
+                    <div className="lce-input">
+                      <input
+                        type="number"
+                        step="0.001"
+                        className="form-control lce-input--green"
+                        value={form["rop_customs_inspection_charge"]}
+                        onChange={(e) => handleChange("rop_customs_inspection_charge", e.target.value)}
+                      />
+                    </div>
+                  </div>
+
+                  {/* 21. UNLOADING CHARGE @ MUSCAT STORES (1) */}
+                  <div className="lce-field-pair">
+                    <label className="lce-label">UNLOADING CHARGE @ MUSCAT STORES (1)</label>
+                    <div className="lce-input">
+                      <input
+                        type="number"
+                        step="0.001"
+                        className="form-control"
+                        value={form["unloading_charge_muscat_stores_1"]}
+                        onChange={(e) => handleChange("unloading_charge_muscat_stores_1", e.target.value)}
+                      />
+                    </div>
+                  </div>
+
+                  {/* 22. UNLOADING CHARGE @ MUSCAT STORES (2) */}
+                  <div className="lce-field-pair">
+                    <label className="lce-label">UNLOADING CHARGE @ MUSCAT STORES (2)</label>
+                    <div className="lce-input">
+                      <input
+                        type="number"
+                        step="0.001"
+                        className="form-control"
+                        value={form["unloading_charge_muscat_stores_2"]}
+                        onChange={(e) => handleChange("unloading_charge_muscat_stores_2", e.target.value)}
+                      />
+                    </div>
+                  </div>
+
+                  {/* 23. LOADING CHARGE @ MUSCAT STORES AT THE TIME OF CUSTOMER DELIVERY */}
+                  <div className="lce-field-pair">
+                    <label className="lce-label">LOADING CHARGE @ MUSCAT STORES AT THE TIME OF CUSTOMER DELIVERY</label>
+                    <div className="lce-input">
+                      <input
+                        type="number"
+                        step="0.001"
+                        className="form-control"
+                        value={form["loading_charge_muscat_stores_delivery"]}
+                        onChange={(e) => handleChange("loading_charge_muscat_stores_delivery", e.target.value)}
+                      />
+                    </div>
+                  </div>
+
+                  {/* ── Summary Totals ── */}
+                  <div className="lce-field-pair lce-field-pair--dark mt-3">
+                    <label className="lce-label">TOTAL (OMR)</label>
+                    <div className="lce-input">
+                      <input
+                        type="number"
+                        className="form-control"
+                        value={form["total"]}
+                        disabled
+                        readOnly
+                      />
+                    </div>
+                  </div>
+
+                  <div className="lce-field-pair lce-field-pair--dark">
+                    <label className="lce-label">COST FACTOR</label>
+                    <div className="lce-input">
+                      <input
+                        type="number"
+                        className="form-control"
+                        value={form["cost_factor"]}
+                        disabled
+                        readOnly
+                      />
+                    </div>
+                  </div>
+
+                </div>{/* /lce-fields-grid */}
+            </CardBody>
+          </Card>
+
+          {/* ========== ACCORDION 1: Payment History (Default Closed) ========== */}
+          <Card className="lce-card mb-3 lce-accordion-card">
+            <CardHeader
+              className="lce-accordion-header"
+              onClick={() => setPaymentHistoryOpen((prev) => !prev)}
+            >
+              <div className="lce-accordion-title">
+                <span className="lce-accordion-icon">
+                  {paymentHistoryOpen ? <BsChevronDown /> : <BsChevronRight />}
+                </span>
+                <h3>Payment History</h3>
+                {settlementRowsWithValue.length > 0 && (
+                  <span className="vendor-card__badge" style={{ fontSize: "0.75rem", padding: "0.15rem 0.5rem" }}>
+                    {settlementRowsWithValue.length} record{settlementRowsWithValue.length === 1 ? "" : "s"}
+                  </span>
+                )}
+              </div>
+              <div onClick={(e) => e.stopPropagation()}>
+                <button
+                  type="button"
+                  className="crud-add-btn"
+                  onClick={() => {
+                    setPaymentHistoryOpen(true);
+                    addSettlementRow();
+                  }}
+                >
+                  + Add Settlement
+                </button>
+              </div>
+            </CardHeader>
+            {paymentHistoryOpen && (
+              <CardBody>
+                <p
+                  style={{
+                    marginTop: 0,
+                    marginBottom: "0.75rem",
+                    fontSize: "0.8rem",
+                    color: "#64748b",
+                  }}
+                >
+                  Final Value (OMR) = Factor x Amount.
+                </p>
+              <div className="card-table-wrap">
+                <table className="users-table">
+                  <thead>
+                    <tr>
+                      <th>Payment Date</th>
+                      <th>{`Payment Amount (${selectedForeignCurrencyCode})`}</th>
+                      <th>BANK EXCHANGE RATE</th>
+                      <th>Amount (OMR)</th>
+                      <th>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {settlementRowsWithValue.map((row) => (
+                      <tr key={row.rowId}>
+                        <td>
+                          <input
+                            type="date"
+                            className="form-control"
+                            value={row.settlement_date}
+                            onChange={(e) =>
+                              handleSettlementChange(
+                                row.rowId,
+                                "settlement_date",
+                                e.target.value
+                              )
+                            }
+                          />
+                        </td>
+                        <td>
+                          <input
+                            type="number"
+                            step="any"
+                            className="form-control"
+                            value={row.payment_amount}
+                            onChange={(e) =>
+                              handleSettlementChange(
+                                row.rowId,
+                                "payment_amount",
+                                e.target.value
+                              )
+                            }
+                          />
+                        </td>
+                        <td>
+                          <input
+                            type="number"
+                            step="any"
+                            className="form-control"
+                            value={row.factor}
+                            onChange={(e) =>
+                              handleSettlementChange(
+                                row.rowId,
+                                "factor",
+                                e.target.value
+                              )
+                            }
+                            aria-label="BANK EXCHANGE RATE"
+                          />
+                        </td>
+                        <td>
+                          <input
+                            type="number"
+                            className="form-control"
+                            value={toFixed(
+                              toNumber(row.payment_amount) * toNumber(row.factor),
+                              2
+                            )}
+                            readOnly
+                            disabled
+                          />
+                        </td>
+                        <td>
+                          <button
+                            type="button"
+                            className="crud-add-btn crud-add-btn--neutral"
+                            style={{ padding: "0.25rem 0.65rem", fontSize: "0.78rem" }}
+                            onClick={() => handleRequestRemoveSettlement(row)}
+                            disabled={settlementRowsWithValue.length <= 1}
+                          >
+                            Remove
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </CardBody>
+          )}
+        </Card>
+
         {/* ========== Bottom Page Actions ========== */}
-        <div className="lce-page-actions">
+        <div className="lce-page-actions" style={{ alignItems: "center", flexWrap: "wrap", gap: "0.75rem" }}>
           <button
             type="submit"
             className="crud-add-btn"
@@ -2763,6 +2516,18 @@ function LCEAddPage() {
           >
             Cancel
           </button>
+          {status ? (
+            <span
+              className={`users-status ${
+                status.includes("success")
+                  ? "users-status--success"
+                  : "users-status--error"
+              }`}
+              style={{ margin: 0, flex: "1 1 260px" }}
+            >
+              {status}
+            </span>
+          ) : null}
         </div>
       </form>
     )}

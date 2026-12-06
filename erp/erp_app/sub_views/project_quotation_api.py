@@ -979,7 +979,7 @@ def import_quotation_items_excel_api_view(request, pk):
 
         item_master = (
             LabFurnitureItem.objects.select_related("item_category")
-            .filter(item_code_ref__item_code__iexact=item_code_input)
+            .filter(item_code__iexact=item_code_input)
             .order_by("id")
             .first()
         )
@@ -1129,5 +1129,84 @@ def import_quotation_items_excel_api_view(request, pk):
         },
         status=status.HTTP_200_OK,
     )
+
+
+@api_view(["GET"])
+def check_project_quotation_lce_updates_api_view(request, pk):
+    not_allowed = _ensure_authenticated(request)
+    if not_allowed:
+        return not_allowed
+
+    try:
+        summary = ProjectQuotationSummaryInfo.objects.select_related("status").get(pk=pk)
+    except ProjectQuotationSummaryInfo.DoesNotExist:
+        return JsonResponse({"status": "error", "message": "Quotation summary not found."}, status=404)
+
+    if _summary_status_name(summary) == ProjectQuotationSummaryInfo.STATUS_COMPLETED:
+        return Response({"discrepancies": []}, status=status.HTTP_200_OK)
+
+    from ..utils.project_quotation_costs import resolve_lce_cost_for_item
+
+    discrepancies = []
+    items = ProjectQuotationItemInfo.objects.select_related("item_code").filter(quotation_number=summary)
+    for item in items:
+        code_str = getattr(item.item_code, "item_code", "") if item.item_code else ""
+        if not code_str:
+            continue
+        latest_lce = resolve_lce_cost_for_item(code_str)
+        if latest_lce <= Decimal("0"):
+            continue
+        saved_cost = Decimal(str(item.actual_cost or 0)).quantize(Decimal("0.001"))
+        if latest_lce != saved_cost:
+            discrepancies.append({
+                "item_id": item.pk,
+                "item_code": code_str,
+                "item_name": getattr(item.item_code, "item_name", "") or item.item_name or "",
+                "old_cost": f"{saved_cost:.3f}",
+                "new_lce_cost": f"{latest_lce:.3f}",
+            })
+    return Response({"discrepancies": discrepancies}, status=status.HTTP_200_OK)
+
+
+@api_view(["POST"])
+@csrf_protect
+def apply_project_quotation_lce_updates_api_view(request, pk):
+    not_allowed = _ensure_authenticated(request)
+    if not_allowed:
+        return not_allowed
+
+    try:
+        summary = ProjectQuotationSummaryInfo.objects.select_related("status").get(pk=pk)
+    except ProjectQuotationSummaryInfo.DoesNotExist:
+        return JsonResponse({"status": "error", "message": "Quotation summary not found."}, status=404)
+
+    from ..utils.project_quotation_costs import resolve_lce_cost_for_item
+
+    updated_count = 0
+    with transaction.atomic():
+        items = list(
+            ProjectQuotationItemInfo.objects.select_related("item_code").filter(quotation_number=summary)
+        )
+        for item in items:
+            code_str = getattr(item.item_code, "item_code", "") if item.item_code else ""
+            if not code_str:
+                continue
+            latest_lce = resolve_lce_cost_for_item(code_str)
+            if latest_lce <= Decimal("0"):
+                continue
+            saved_cost = Decimal(str(item.actual_cost or 0)).quantize(Decimal("0.001"))
+            if latest_lce != saved_cost:
+                qty = Decimal(str(item.requested_qty or 0))
+                item.actual_cost = latest_lce
+                item.cost_per_qty = latest_lce
+                item.total_cost = (qty * latest_lce).quantize(Decimal("0.001"))
+                item.save()
+                updated_count += 1
+
+        if updated_count > 0:
+            summary.save()
+
+    payload = ProjectQuotationSummaryView(request).detail_payload(summary)
+    return Response({"success": True, "updated_count": updated_count, **payload}, status=status.HTTP_200_OK)
 
 

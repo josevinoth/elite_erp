@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
+import PageLoader from "../components/PageLoader";
 import {
   BsBoxes,
   BsCashCoin,
   BsCheckCircleFill,
   BsClipboardData,
+  BsClockHistory,
   BsPencilSquare,
   BsPlusCircleFill,
   BsTrashFill,
@@ -12,6 +14,8 @@ import {
 } from "react-icons/bs";
 import {
   addRoom,
+  applyProjectQuotationLceUpdates,
+  checkProjectQuotationLceUpdates,
   createQuotationItem,
   createQuotationSummary,
   downloadQuotationItemsImportTemplate,
@@ -32,6 +36,7 @@ import {
 } from "../services/crudApi";
 import AlertMessage from "../components/AlertMessage";
 import ConfirmPopupModal from "../components/ConfirmPopupModal";
+import HistoryModal from "../components/HistoryModal";
 import { Card, CardHeader, CardBody } from "../components/Card";
 import QuotationItemModal from "./QuotationItemModal";
 import ProjectTemplatesSection from "../components/ProjectTemplatesSection";
@@ -46,7 +51,7 @@ const toNumber = (value) => {
   return Number.isFinite(numeric) ? numeric : 0;
 };
 
-const toMoney = (value, decimals = 2) => (
+const toMoney = (value, decimals = 3) => (
   (Math.round((toNumber(value) + Number.EPSILON) * (10 ** decimals)) / (10 ** decimals)).toFixed(decimals)
 );
 
@@ -165,6 +170,7 @@ const EMPTY_QUOTATION_LIST_FILTERS = {
   quotation_number: "",
   project_id: "",
   project_name: "",
+  customer_name: "",
   revision_code: "",
   total_quotation_cost: "",
   status: "",
@@ -273,6 +279,13 @@ function ProjectQuotationPage({ projectId = null, embedded = false, onSummarySta
   const [itemModalOpen, setItemModalOpen] = useState(false);
   const [itemModalMode, setItemModalMode] = useState("add");
   const [itemToEdit, setItemToEdit] = useState(null);
+  const [lceUpdateModal, setLceUpdateModal] = useState({
+    open: false,
+    quotationId: null,
+    discrepancies: [],
+    applying: false,
+  });
+  const [historyModal, setHistoryModal] = useState({ open: false, objectId: null, label: "" });
 
   const [savingSummary, setSavingSummary] = useState(false);
   const [savingRow, setSavingRow] = useState(false);
@@ -432,16 +445,17 @@ function ProjectQuotationPage({ projectId = null, embedded = false, onSummarySta
       return { type: "error", message: "Select a valid item code." };
     }
 
-    if (toNumber(row.purchase_qty) <= 0) {
-      return { type: "warning", message: "No stock available. You can enter custom cost." };
-    }
-
-    if (toNumber(row.requested_qty) > toNumber(row.purchase_qty)) {
-      return { type: "warning", message: "Requested Qty is greater than Purchase Qty." };
+    const master = getMasterById(row.item_code_id);
+    const lceCost = toNumber(master?.active_lce_cost ?? row.lce_cost ?? row.cost_per_qty);
+    if (lceCost <= 0) {
+      return {
+        type: "warning",
+        message: `No LCE found for item code ${master?.item_code || row.item_code || "selected item"}. Please link an LCE in Item Master.`,
+      };
     }
 
     return { type: "", message: "" };
-  }, [isMaterialCostType]);
+  }, [getMasterById, isMaterialCostType]);
 
   const isAdminReadonlyWarning = useCallback((message) => {
     if (!isAdminUser) return false;
@@ -496,6 +510,7 @@ function ProjectQuotationPage({ projectId = null, embedded = false, onSummarySta
         quotation_number: String(row.quotation_number || "Auto"),
         project_id: String(row.project_code || row.project_id || ""),
         project_name: String(row.project_name || "-"),
+        customer_name: String(row.customer_name || "-"),
         revision_code: String(row.revision_code || `R${row.revision_number || 1}`),
         total_quotation_cost: String(row.total_quotation_cost ?? ""),
         status: String(getQuotationStatus(row)),
@@ -1072,7 +1087,10 @@ function ProjectQuotationPage({ projectId = null, embedded = false, onSummarySta
       showStatus("Completed quotation cannot be deleted.", "warning");
       return;
     }
-    if (!window.confirm("Delete this quotation and all linked items?")) return;
+    const label = summaryRow?.project_name
+      ? ` for "${summaryRow.project_name}${summaryRow.customer_name ? ` (Customer: ${summaryRow.customer_name})` : ""}"`
+      : "";
+    if (!window.confirm(`Delete this quotation${label} and all linked items?`)) return;
 
     clearStatus();
     try {
@@ -1111,6 +1129,22 @@ function ProjectQuotationPage({ projectId = null, embedded = false, onSummarySta
       setSearchParams({ quotationId: String(selected.id) });
     }
     await loadItemsForSummary(selected.id);
+
+    if (getNormalizedQuotationStatus(summaryPayload) !== "completed") {
+      checkProjectQuotationLceUpdates(selected.id)
+        .then((res) => {
+          const list = Array.isArray(res?.discrepancies) ? res.discrepancies : [];
+          if (list.length > 0) {
+            setLceUpdateModal({
+              open: true,
+              quotationId: selected.id,
+              discrepancies: list,
+              applying: false,
+            });
+          }
+        })
+        .catch(() => { });
+    }
   }, [clearStatus, closeStatusConfirmation, embedded, loadItemsForSummary, quotations, setSearchParams]);
 
   const handleCancelQuotation = useCallback(() => {
@@ -1177,18 +1211,26 @@ function ProjectQuotationPage({ projectId = null, embedded = false, onSummarySta
       volume: String(master.volume ?? "0"),
     });
 
-    if (hasNoPurchaseData) {
-      showStatus("No stock available. Please enter Actual Cost manually.", "warning");
+    const masterLceCost = toNumber(master.active_lce_cost);
+    if (masterLceCost > 0) {
+      const lceStr = masterLceCost.toFixed(2);
+      applyPatch({ cost_per_qty: lceStr, max_cost: lceStr, min_cost: lceStr, actual_cost: lceStr });
+      return;
     }
 
-    if (!hasNoPurchaseData) {
-      try {
-        const preview = await getItemCostPreview(master.item_code, 1);
-        const previewCost = String(preview?.cost ?? "0");
-        applyPatch({ cost_per_qty: previewCost, max_cost: previewCost, min_cost: previewCost, actual_cost: previewCost });
-      } catch (_error) {
+    try {
+      const preview = await getItemCostPreview(master.item_code, 1);
+      const lceVal = toNumber(preview?.lce_cost);
+      if (lceVal <= 0) {
+        showStatus(`No LCE found for item code ${master.item_code}. Please link an LCE in Item Master.`, "warning");
         applyPatch({ cost_per_qty: "0", max_cost: "0", min_cost: "0", actual_cost: "0" });
+      } else {
+        const lceStr = lceVal.toFixed(2);
+        applyPatch({ cost_per_qty: lceStr, max_cost: lceStr, min_cost: lceStr, actual_cost: lceStr });
       }
+    } catch (_error) {
+      showStatus(`No LCE found for item code ${master.item_code}. Please link an LCE in Item Master.`, "warning");
+      applyPatch({ cost_per_qty: "0", max_cost: "0", min_cost: "0", actual_cost: "0" });
     }
   }, [getMasterById, showStatus]);
 
@@ -1213,33 +1255,11 @@ function ProjectQuotationPage({ projectId = null, embedded = false, onSummarySta
     setSavingRow(true);
     clearStatus();
     try {
-      const saveWithOverride = async (overrideFlag) => {
-        const body = {
-          ...payload,
-          confirm_requested_qty_override: overrideFlag,
-        };
-        return editItemId
-          ? updateQuotationItem(summary.id, editItemId, body)
-          : createQuotationItem(summary.id, body);
-      };
-
-      let response;
-      try {
-        response = await saveWithOverride(false);
-      } catch (error) {
-        if (error.payload?.status === "warning" && error.payload?.requires_confirmation) {
-          const proceed = window.confirm(
-            error.message || "Requested qty is greater that available qty. still you liek to add this for quotation?"
-          );
-          if (!proceed) {
-            showStatus("Save cancelled by user.", "warning");
-            return;
-          }
-          response = await saveWithOverride(true);
-        } else {
-          throw error;
-        }
-      }
+      const response = await (
+        editItemId
+          ? updateQuotationItem(summary.id, editItemId, { ...payload, confirm_requested_qty_override: true })
+          : createQuotationItem(summary.id, { ...payload, confirm_requested_qty_override: true })
+      );
 
       setValidationMessages(normalizeValidationMessages(response?.validation_messages));
       await refreshSelectedSummary(summary.id);
@@ -1336,7 +1356,7 @@ function ProjectQuotationPage({ projectId = null, embedded = false, onSummarySta
                 className="project-costing-input"
                 type="number"
                 min="0"
-                step="0.01"
+                step="0.001"
                 value={summaryPreviewValues.total_material_cost ?? summary.total_material_cost ?? 0}
                 readOnly
                 disabled
@@ -1378,35 +1398,35 @@ function ProjectQuotationPage({ projectId = null, embedded = false, onSummarySta
           <div className="project-costing-form-grid">
             <label className="project-costing-form-label">
               Petrol Expenses
-              <input className="project-costing-input" type="number" min="0" value={summary.petrol_expenses ?? 0} onChange={(event) => patchSummary("petrol_expenses", event.target.value)} disabled={isSummaryBusy || isQuotationReadOnly} />
+              <input className="project-costing-input" type="number" min="0" step="0.001" value={summary.petrol_expenses ?? 0} onChange={(event) => patchSummary("petrol_expenses", event.target.value)} disabled={isSummaryBusy || isQuotationReadOnly} />
             </label>
             <label className="project-costing-form-label">
               Transport / Install Team
-              <input className="project-costing-input" type="number" min="0" value={summary.transport_installation_team ?? 0} onChange={(event) => patchSummary("transport_installation_team", event.target.value)} disabled={isSummaryBusy || isQuotationReadOnly} />
+              <input className="project-costing-input" type="number" min="0" step="0.001" value={summary.transport_installation_team ?? 0} onChange={(event) => patchSummary("transport_installation_team", event.target.value)} disabled={isSummaryBusy || isQuotationReadOnly} />
             </label>
             <label className="project-costing-form-label">
               Transportation
-              <input className="project-costing-input" type="number" min="0" value={summary.transportation ?? 0} onChange={(event) => patchSummary("transportation", event.target.value)} disabled={isSummaryBusy || isQuotationReadOnly} />
+              <input className="project-costing-input" type="number" min="0" step="0.001" value={summary.transportation ?? 0} onChange={(event) => patchSummary("transportation", event.target.value)} disabled={isSummaryBusy || isQuotationReadOnly} />
             </label>
             <label className="project-costing-form-label">
               Food / Accommodation
-              <input className="project-costing-input" type="number" min="0" value={summary.food_accomodation ?? 0} onChange={(event) => patchSummary("food_accomodation", event.target.value)} disabled={isSummaryBusy || isQuotationReadOnly} />
+              <input className="project-costing-input" type="number" min="0" step="0.001" value={summary.food_accomodation ?? 0} onChange={(event) => patchSummary("food_accomodation", event.target.value)} disabled={isSummaryBusy || isQuotationReadOnly} />
             </label>
             <label className="project-costing-form-label">
               Loading
-              <input className="project-costing-input" type="number" min="0" value={summary.loading ?? 0} onChange={(event) => patchSummary("loading", event.target.value)} disabled={isSummaryBusy || isQuotationReadOnly} />
+              <input className="project-costing-input" type="number" min="0" step="0.001" value={summary.loading ?? 0} onChange={(event) => patchSummary("loading", event.target.value)} disabled={isSummaryBusy || isQuotationReadOnly} />
             </label>
             <label className="project-costing-form-label">
               Unloading
-              <input className="project-costing-input" type="number" min="0" value={summary.unloading ?? 0} onChange={(event) => patchSummary("unloading", event.target.value)} disabled={isSummaryBusy || isQuotationReadOnly} />
+              <input className="project-costing-input" type="number" min="0" step="0.001" value={summary.unloading ?? 0} onChange={(event) => patchSummary("unloading", event.target.value)} disabled={isSummaryBusy || isQuotationReadOnly} />
             </label>
             <label className="project-costing-form-label">
               Installation
-              <input className="project-costing-input" type="number" min="0" value={summary.installation ?? 0} onChange={(event) => patchSummary("installation", event.target.value)} disabled={isSummaryBusy || isQuotationReadOnly} />
+              <input className="project-costing-input" type="number" min="0" step="0.001" value={summary.installation ?? 0} onChange={(event) => patchSummary("installation", event.target.value)} disabled={isSummaryBusy || isQuotationReadOnly} />
             </label>
             <label className="project-costing-form-label">
               Business Development
-              <input className="project-costing-input" type="number" min="0" value={summary.business_development ?? 0} onChange={(event) => patchSummary("business_development", event.target.value)} disabled={isSummaryBusy || isQuotationReadOnly} />
+              <input className="project-costing-input" type="number" min="0" step="0.001" value={summary.business_development ?? 0} onChange={(event) => patchSummary("business_development", event.target.value)} disabled={isSummaryBusy || isQuotationReadOnly} />
             </label>
           </div>
         </div>
@@ -1481,7 +1501,7 @@ function ProjectQuotationPage({ projectId = null, embedded = false, onSummarySta
         </p>
       ) : null}
 
-      {loading ? <p className="users-status">Loading quotations...</p> : null}
+      {loading ? <PageLoader label="Loading..." /> : null}
 
       {!loading && !embedded && !selectedQuotationId ? (
         <>
@@ -1511,151 +1531,182 @@ function ProjectQuotationPage({ projectId = null, embedded = false, onSummarySta
           </div>
 
           <div className="users-table-wrap pq-table-wrap-list project-costing-table-wrap">
-          <table className="users-table project-costing-table">
-            <thead>
-              <tr>
-                <th>Quotation Number</th>
-                <th>Project ID</th>
-                <th>Project Name</th>
-                <th>Revision Code</th>
-                <th>Total Quotation Cost</th>
-                <th>Status</th>
-                <th>Updated By</th>
-                <th>Updated On</th>
-                <th className="pq-text-center">Actions</th>
-              </tr>
-              <tr>
-                <th>
-                  <input
-                    className="users-table__filter-input"
-                    type="text"
-                    placeholder="Filter"
-                    value={quotationColumnFilters.quotation_number}
-                    onChange={(event) =>
-                      setQuotationColumnFilters((prev) => ({
-                        ...prev,
-                        quotation_number: event.target.value,
-                      }))
-                    }
-                  />
-                </th>
-                <th>
-                  <input
-                    className="users-table__filter-input"
-                    type="text"
-                    placeholder="Filter"
-                    value={quotationColumnFilters.project_id}
-                    onChange={(event) =>
-                      setQuotationColumnFilters((prev) => ({
-                        ...prev,
-                        project_id: event.target.value,
-                      }))
-                    }
-                  />
-                </th>
-                <th>
-                  <input
-                    className="users-table__filter-input"
-                    type="text"
-                    placeholder="Filter"
-                    value={quotationColumnFilters.project_name}
-                    onChange={(event) =>
-                      setQuotationColumnFilters((prev) => ({
-                        ...prev,
-                        project_name: event.target.value,
-                      }))
-                    }
-                  />
-                </th>
-                <th>
-                  <input
-                    className="users-table__filter-input"
-                    type="text"
-                    placeholder="Filter"
-                    value={quotationColumnFilters.revision_code}
-                    onChange={(event) =>
-                      setQuotationColumnFilters((prev) => ({
-                        ...prev,
-                        revision_code: event.target.value,
-                      }))
-                    }
-                  />
-                </th>
-                <th>
-                  <input
-                    className="users-table__filter-input"
-                    type="text"
-                    placeholder="Filter"
-                    value={quotationColumnFilters.total_quotation_cost}
-                    onChange={(event) =>
-                      setQuotationColumnFilters((prev) => ({
-                        ...prev,
-                        total_quotation_cost: event.target.value,
-                      }))
-                    }
-                  />
-                </th>
-                <th>
-                  <input
-                    className="users-table__filter-input"
-                    type="text"
-                    placeholder="Filter"
-                    value={quotationColumnFilters.status}
-                    onChange={(event) =>
-                      setQuotationColumnFilters((prev) => ({
-                        ...prev,
-                        status: event.target.value,
-                      }))
-                    }
-                  />
-                </th>
-                <th></th>
-                <th></th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {filteredQuotations.length === 0 ? (
+            <table className="users-table project-costing-table">
+              <thead>
                 <tr>
-                  <td colSpan={9} className="pq-empty-cell">
-                    No quotations found.
-                  </td>
+                  <th>Quotation Number</th>
+                  <th>Project ID</th>
+                  <th>Project Name</th>
+                  <th>Customer</th>
+                  <th>Revision Code</th>
+                  <th>Total Quotation Cost</th>
+                  <th>Status</th>
+                  <th>Updated By</th>
+                  <th>Updated On</th>
+                  <th className="pq-text-center">Actions</th>
                 </tr>
-              ) : filteredQuotations.map((row) => (
-                <tr
-                  key={row.id}
-                  className="pq-clickable-row"
-                  onClick={() => openSummary(row.id)}
-                  title="Click to open quotation"
-                >
-                  <td className="pq-cell-link">{row.quotation_number || "Auto"}</td>
-                  <td>{row.project_code || row.project_id}</td>
-                  <td>{row.project_name || "-"}</td>
-                  <td>{row.revision_code || `R${row.revision_number || 1}`}</td>
-                  <td className="pq-text-right">{row.total_quotation_cost}</td>
-                  <td>{getQuotationStatus(row)}</td>
-                  <td>{row.updated_by || "—"}</td>
-                  <td>{row.updated_on || (row.updated_at ? new Date(row.updated_at).toLocaleString() : "—")}</td>
-                  <td className="pq-text-center" onClick={(e) => e.stopPropagation()}>
-                    <div className="pq-inline-actions">
-                      <button type="button" className="users-action users-action--edit" onClick={() => openSummary(row.id)} title="Edit">
-                        <BsPencilSquare aria-hidden="true" />
-                      </button>
-                      <button
-                        type="button"
-                        className="users-action users-action--delete"
-                        onClick={() => removeSummary(row)}
-                        disabled={getNormalizedQuotationStatus(row) === "completed"}
-                        title={getNormalizedQuotationStatus(row) === "completed" ? "Completed quotations cannot be deleted" : "Delete"}
-                      >
-                        <BsTrashFill aria-hidden="true" />
-                      </button>
-                    </div>
-                  </td>
+                <tr>
+                  <th>
+                    <input
+                      className="users-table__filter-input"
+                      type="text"
+                      placeholder="Filter"
+                      value={quotationColumnFilters.quotation_number}
+                      onChange={(event) =>
+                        setQuotationColumnFilters((prev) => ({
+                          ...prev,
+                          quotation_number: event.target.value,
+                        }))
+                      }
+                    />
+                  </th>
+                  <th>
+                    <input
+                      className="users-table__filter-input"
+                      type="text"
+                      placeholder="Filter"
+                      value={quotationColumnFilters.project_id}
+                      onChange={(event) =>
+                        setQuotationColumnFilters((prev) => ({
+                          ...prev,
+                          project_id: event.target.value,
+                        }))
+                      }
+                    />
+                  </th>
+                  <th>
+                    <input
+                      className="users-table__filter-input"
+                      type="text"
+                      placeholder="Filter"
+                      value={quotationColumnFilters.project_name}
+                      onChange={(event) =>
+                        setQuotationColumnFilters((prev) => ({
+                          ...prev,
+                          project_name: event.target.value,
+                        }))
+                      }
+                    />
+                  </th>
+                  <th>
+                    <input
+                      className="users-table__filter-input"
+                      type="text"
+                      placeholder="Filter"
+                      value={quotationColumnFilters.customer_name}
+                      onChange={(event) =>
+                        setQuotationColumnFilters((prev) => ({
+                          ...prev,
+                          customer_name: event.target.value,
+                        }))
+                      }
+                    />
+                  </th>
+                  <th>
+                    <input
+                      className="users-table__filter-input"
+                      type="text"
+                      placeholder="Filter"
+                      value={quotationColumnFilters.revision_code}
+                      onChange={(event) =>
+                        setQuotationColumnFilters((prev) => ({
+                          ...prev,
+                          revision_code: event.target.value,
+                        }))
+                      }
+                    />
+                  </th>
+                  <th>
+                    <input
+                      className="users-table__filter-input"
+                      type="text"
+                      placeholder="Filter"
+                      value={quotationColumnFilters.total_quotation_cost}
+                      onChange={(event) =>
+                        setQuotationColumnFilters((prev) => ({
+                          ...prev,
+                          total_quotation_cost: event.target.value,
+                        }))
+                      }
+                    />
+                  </th>
+                  <th>
+                    <input
+                      className="users-table__filter-input"
+                      type="text"
+                      placeholder="Filter"
+                      value={quotationColumnFilters.status}
+                      onChange={(event) =>
+                        setQuotationColumnFilters((prev) => ({
+                          ...prev,
+                          status: event.target.value,
+                        }))
+                      }
+                    />
+                  </th>
+                  <th></th>
+                  <th></th>
+                  <th />
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {filteredQuotations.length === 0 ? (
+                  <tr>
+                    <td colSpan={10} className="pq-empty-cell">
+                      No quotations found.
+                    </td>
+                  </tr>
+                ) : filteredQuotations.map((row) => (
+                  <tr
+                    key={row.id}
+                    className="pq-clickable-row"
+                    onClick={() => openSummary(row.id)}
+                    title="Click to open quotation"
+                  >
+                    <td className="pq-cell-link">{row.quotation_number || "Auto"}</td>
+                    <td>{row.project_code || row.project_id}</td>
+                    <td>{row.project_name || "-"}</td>
+                    <td>{row.customer_name || "-"}</td>
+                    <td>{row.revision_code || `R${row.revision_number || 1}`}</td>
+                    <td className="pq-text-right">{row.total_quotation_cost}</td>
+                    <td>{getQuotationStatus(row)}</td>
+                    <td>{row.updated_by || "—"}</td>
+                    <td>{row.updated_on || (row.updated_at ? new Date(row.updated_at).toLocaleString() : "—")}</td>
+                    <td className="pq-text-center" onClick={(e) => e.stopPropagation()}>
+                      <div className="pq-inline-actions">
+                        <button
+                          type="button"
+                          className="users-action"
+                          style={{ background: "#e0f2fe", color: "#0369a1" }}
+                          onClick={() =>
+                            setHistoryModal({
+                              open: true,
+                              objectId: row.id,
+                              label: row.quotation_number || `#${row.id}`,
+                            })
+                          }
+                          title="View Change History"
+                        >
+                          <BsClockHistory aria-hidden="true" />
+                        </button>
+                        <button type="button" className="users-action users-action--edit" onClick={() => openSummary(row.id)} title="Edit">
+                          <BsPencilSquare aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          className="users-action users-action--delete"
+                          onClick={() => removeSummary(row)}
+                          disabled={getNormalizedQuotationStatus(row) === "completed"}
+                          title={getNormalizedQuotationStatus(row) === "completed" ? "Completed quotations cannot be deleted" : "Delete"}
+                        >
+                          <BsTrashFill aria-hidden="true" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </>
       ) : null}
@@ -1685,30 +1736,14 @@ function ProjectQuotationPage({ projectId = null, embedded = false, onSummarySta
                 />
               ) : null}
 
-              {summaryStatus ? (
-                <AlertMessage
-                  type={summaryStatus.type === "error" ? "danger" : (summaryStatus.type === "warning" ? "warning" : "info")}
-                  message={summaryStatus.message}
-                />
-              ) : null}
-
               {summaryValidationMessages.length ? (
                 <div className="pq-status-list">
-                  {summaryValidationMessages.map((entry) => (
-                    <AlertMessage
-                      key={`summary-${entry.type}-${entry.message}`}
-                      type={entry.type === "error" ? "danger" : (entry.type === "warning" ? "warning" : "info")}
-                      message={entry.message}
-                    />
-                  ))}
+                  <AlertMessage
+                    type={summaryValidationMessages.some((e) => e.type === "error") ? "danger" : "warning"}
+                    message={summaryValidationMessages.length > 1 ? "Please review the following alerts:" : ""}
+                    items={summaryValidationMessages.map((entry) => entry.message)}
+                  />
                 </div>
-              ) : null}
-
-              {summarySaveFeedback.message && !isAdminReadonlyWarning(summarySaveFeedback.message) ? (
-                <AlertMessage
-                  type={summarySaveFeedback.type === "error" ? "danger" : (summarySaveFeedback.type === "warning" ? "warning" : "info")}
-                  message={summarySaveFeedback.message}
-                />
               ) : null}
 
               {renderSummaryGrid()}
@@ -1718,12 +1753,27 @@ function ProjectQuotationPage({ projectId = null, embedded = false, onSummarySta
                   display: "flex",
                   justifyContent: "flex-end",
                   alignItems: "center",
+                  flexWrap: "wrap",
                   gap: "0.75rem",
                   marginTop: "1.5rem",
                   paddingTop: "1rem",
                   borderTop: "1px solid #e2e8f0",
                 }}
               >
+                {(() => {
+                  const activeSummaryAlert =
+                    summarySaveFeedback.message && !isAdminReadonlyWarning(summarySaveFeedback.message)
+                      ? summarySaveFeedback
+                      : summaryStatus;
+                  return activeSummaryAlert?.message ? (
+                    <div style={{ flex: "1 1 280px" }}>
+                      <AlertMessage
+                        type={activeSummaryAlert.type === "error" ? "danger" : (activeSummaryAlert.type === "warning" ? "warning" : "info")}
+                        message={activeSummaryAlert.message}
+                      />
+                    </div>
+                  ) : null;
+                })()}
                 <button
                   type="button"
                   className="modal-btn modal-btn--cancel"
@@ -1790,13 +1840,11 @@ function ProjectQuotationPage({ projectId = null, embedded = false, onSummarySta
 
               {itemValidationMessages.length ? (
                 <div className="pq-status-list">
-                  {itemValidationMessages.map((entry) => (
-                    <AlertMessage
-                      key={`item-${entry.type}-${entry.message}`}
-                      type={entry.type === "error" ? "danger" : "warning"}
-                      message={entry.message}
-                    />
-                  ))}
+                  <AlertMessage
+                    type={itemValidationMessages.some((e) => e.type === "error") ? "danger" : "warning"}
+                    message={itemValidationMessages.length > 1 ? "Please review the following item alerts:" : ""}
+                    items={itemValidationMessages.map((entry) => entry.message)}
+                  />
                 </div>
               ) : null}
 
@@ -1998,6 +2046,56 @@ function ProjectQuotationPage({ projectId = null, embedded = false, onSummarySta
         getItemCostPreview={getItemCostPreview}
         openRoomModal={openRoomModal}
         onSaveItem={handleSaveModalItem}
+      />
+
+      <ConfirmPopupModal
+        open={lceUpdateModal.open}
+        title="LCE Cost Changes Detected"
+        type="warning"
+        maxWidth="660px"
+        confirmLabel={lceUpdateModal.applying ? "Updating..." : "Update to Latest LCE"}
+        cancelLabel="Retain Existing Values"
+        confirmDisabled={lceUpdateModal.applying}
+        onCancel={() => setLceUpdateModal({ open: false, quotationId: null, discrepancies: [], applying: false })}
+        onConfirm={async () => {
+          if (!lceUpdateModal.quotationId) return;
+          setLceUpdateModal((prev) => ({ ...prev, applying: true }));
+          try {
+            const updated = await applyProjectQuotationLceUpdates(lceUpdateModal.quotationId);
+            if (updated?.quotation) {
+              setSummary(updated.quotation);
+            }
+            await loadItemsForSummary(lceUpdateModal.quotationId);
+            showStatus("Updated quotation items with latest LCE values.", "success");
+          } catch (err) {
+            showStatus(err?.message || "Failed to update LCE values.", "error");
+          } finally {
+            setLceUpdateModal({ open: false, quotationId: null, discrepancies: [], applying: false });
+          }
+        }}
+      >
+        <div style={{ fontSize: "0.88rem", color: "#334155" }}>
+          <p style={{ margin: "0 0 0.55rem" }}>
+            The following item(s) have a different <strong>Latest LCE Cost</strong> in Item Master compared to this quotation:
+          </p>
+          <div style={{ maxHeight: "220px", overflowY: "auto", border: "1px solid #e2e8f0", borderRadius: "6px", padding: "0.5rem 0.75rem", background: "#f8fafc" }}>
+            <ul style={{ margin: 0, paddingLeft: "1.1rem" }}>
+              {lceUpdateModal.discrepancies.map((d) => (
+                <li key={d.item_id} style={{ marginBottom: "0.3rem" }}>
+                  <strong>{d.item_code}</strong> ({d.item_name}) — Quotation: <strong>{d.old_cost} OMR</strong> → Latest LCE: <strong style={{ color: "#0f766e" }}>{d.new_lce_cost} OMR</strong>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      </ConfirmPopupModal>
+
+      <HistoryModal
+        open={historyModal.open}
+        modelName="ProjectQuotationSummaryInfo"
+        objectId={historyModal.objectId}
+        recordLabel={historyModal.label}
+        onClose={() => setHistoryModal({ open: false, objectId: null, label: "" })}
       />
     </section>
   );
