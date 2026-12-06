@@ -979,7 +979,7 @@ def import_quotation_items_excel_api_view(request, pk):
 
         item_master = (
             LabFurnitureItem.objects.select_related("item_category")
-            .filter(item_code_ref__item_code__iexact=item_code_input)
+            .filter(item_code__iexact=item_code_input)
             .order_by("id")
             .first()
         )
@@ -1148,7 +1148,7 @@ def check_project_quotation_lce_updates_api_view(request, pk):
     from ..utils.project_quotation_costs import resolve_lce_cost_for_item
 
     discrepancies = []
-    items = ProjectQuotationItemInfo.objects.select_related("item_code", "item_code__item_code_ref").filter(quotation_number=summary)
+    items = ProjectQuotationItemInfo.objects.select_related("item_code").filter(quotation_number=summary)
     for item in items:
         code_str = getattr(item.item_code, "item_code", "") if item.item_code else ""
         if not code_str:
@@ -1185,7 +1185,7 @@ def apply_project_quotation_lce_updates_api_view(request, pk):
     updated_count = 0
     with transaction.atomic():
         items = list(
-            ProjectQuotationItemInfo.objects.select_related("item_code", "item_code__item_code_ref").filter(quotation_number=summary)
+            ProjectQuotationItemInfo.objects.select_related("item_code").filter(quotation_number=summary)
         )
         for item in items:
             code_str = getattr(item.item_code, "item_code", "") if item.item_code else ""

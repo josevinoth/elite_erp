@@ -83,7 +83,7 @@ def items_to_order_api_view(request):
         PlaceStockOrderItem.objects.filter(
             order__status__in=["Order Placed", "Order Partially Received"]
         )
-        .select_related("order", "item_code_ref", "item_code_ref__item_code_ref")
+        .select_related("order", "item_code_ref")
     )
 
     received_by_po_item = dict(
@@ -101,33 +101,33 @@ def items_to_order_api_view(request):
             continue
 
         code = (p.item_code or "").strip().upper()
-        if not code and p.item_code_ref and getattr(p.item_code_ref, "item_code_ref", None):
-            code = p.item_code_ref.item_code_ref.item_code.strip().upper()
+        if not code and p.item_code_ref:
+            code = (p.item_code_ref.item_code or "").strip().upper()
 
         if code:
             po_by_code[code] += bal
 
     # 2. Master item physical stock per item_code (including GRN / StockPurchase intake)
     sp_totals_by_code = dict(
-        StockPurchaseItem.objects.filter(item_code__item_code_ref__isnull=False)
-        .values("item_code__item_code_ref__item_code")
+        StockPurchaseItem.objects.filter(item_code__isnull=False)
+        .values("item_code__item_code")
         .annotate(tot=Sum(
             Case(
                 When(purchase_qty__gt=0, then=F("purchase_qty") - F("quantity")),
                 default=F("quantity"),
             )
         ))
-        .values_list("item_code__item_code_ref__item_code", "tot")
+        .values_list("item_code__item_code", "tot")
     )
 
     master_items = LabFurnitureItem.objects.select_related(
-        "item_code_ref", "item_name_ref", "item_category", "item_type"
+        "item_category", "item_type"
     )
     physical_by_code = {}
     master_by_code = {}
     for m in master_items:
-        if m.item_code_ref:
-            code = m.item_code_ref.item_code.strip().upper()
+        if m.item_code:
+            code = m.item_code.strip().upper()
             phys = Decimal(str(m.physical_qty or 0))
             sp_tot = Decimal(str(sp_totals_by_code.get(code) or 0))
             physical_by_code[code] = max(phys, sp_tot)
@@ -147,7 +147,7 @@ def items_to_order_api_view(request):
             "costing_id__project",
             "costing_id__updated_by",
             "item_code",
-            "item_code__item_code_ref",
+            "item_code",
             "item_code__item_type",
             "item_code__item_category",
             "item_category",

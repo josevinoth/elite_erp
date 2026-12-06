@@ -146,7 +146,7 @@ function ConfirmPopupModal({
               </button>
             ) : null}
             {extraActions}
-            {confirmLabel ? (
+            {confirmLabel && onConfirm ? (
               <button
                 type="button"
                 className={`modal-btn ${type === "danger" ? "modal-btn--danger" : "modal-btn--save"}`}

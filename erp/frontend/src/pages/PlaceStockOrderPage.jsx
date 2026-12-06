@@ -274,9 +274,9 @@ export default function PlaceStockOrderPage() {
           <button
             type="button"
             className="crud-add-btn"
-            onClick={() => navigate("/stock-purchase")}
+            onClick={() => navigate("/projects/lca")}
           >
-            <BsArrowLeft aria-hidden="true" /> Back to Received Goods
+            <BsArrowLeft aria-hidden="true" /> Back to LCA
           </button>
         </div>
       </div>

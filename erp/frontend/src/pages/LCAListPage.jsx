@@ -4,6 +4,10 @@ import { deleteLcaActualsById, listLcaActuals } from "../services/crudApi";
 
 const COLUMNS = [
   { key: "lca_id", label: "LCA ID", align: "center", headerAlign: "center" },
+  { key: "purchase_number", label: "Purchase No.", align: "center", headerAlign: "center" },
+  { key: "vendor_name", label: "Supplier / Vendor", align: "left", headerAlign: "left" },
+  { key: "invoice_number", label: "Invoice No.", align: "center", headerAlign: "center" },
+  { key: "items_count", label: "Items", align: "center", headerAlign: "center" },
   { key: "total_supplier_price", label: "Supplier Price", align: "center", headerAlign: "center" },
   { key: "total_supplier_price_omr", label: "Supplier Price (OMR)", align: "center", headerAlign: "center" },
   { key: "total", label: "Total", align: "center", headerAlign: "center" },
