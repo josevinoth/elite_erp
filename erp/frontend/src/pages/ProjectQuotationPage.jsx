@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import PageLoader from "../components/PageLoader";
 import {
+  BsArrowCounterclockwise,
   BsBoxes,
   BsCashCoin,
   BsCheckCircleFill,
@@ -24,6 +25,7 @@ import {
   getProjectQuotationSummary,
   getItemCostPreview,
   importQuotationItemsExcel,
+  initiateQuotationItemRetrieval,
   listLabFurnitureItemCategories,
   listLabFurnitureItems,
   listProjects,
@@ -31,6 +33,7 @@ import {
   listQuotationSummaries,
   listRooms,
   saveQuotationSummary,
+  updateProjectCostingItem,
   updateQuotationItem,
   updateQuotationStatus,
 } from "../services/crudApi";
@@ -164,6 +167,16 @@ const EMPTY_ITEM_FILTERS = {
   purchase_qty: "",
   requested_qty: "",
   stock_status: "",
+  retrieval_status: "",
+  rejection_comment: "",
+};
+
+const getRetrievalBadgeClass = (statusName) => {
+  const n = String(statusName || "").trim().toLowerCase();
+  if (n.includes("accepted")) return "project-costing-badge project-costing-badge--success";
+  if (n.includes("return")) return "project-costing-badge project-costing-badge--error";
+  if (!n || n === "no action") return "project-costing-badge project-costing-badge--neutral";
+  return "project-costing-badge project-costing-badge--warning";
 };
 
 const EMPTY_QUOTATION_LIST_FILTERS = {
@@ -288,6 +301,15 @@ function ProjectQuotationPage({ projectId = null, embedded = false, onSummarySta
   const [historyModal, setHistoryModal] = useState({ open: false, objectId: null, label: "" });
 
   const [savingSummary, setSavingSummary] = useState(false);
+  const [initiatingRetrieval, setInitiatingRetrieval] = useState(false);
+  const [returningItem, setReturningItem] = useState(false);
+  const [returnItemTarget, setReturnItemTarget] = useState(null);
+  const [returnQtyModal, setReturnQtyModal] = useState({
+    open: false,
+    maxQty: 0,
+    value: "",
+    error: "",
+  });
   const [savingRow, setSavingRow] = useState(false);
   const [importingItems, setImportingItems] = useState(false);
   const [downloadingTemplate, setDownloadingTemplate] = useState(false);
@@ -540,6 +562,8 @@ function ProjectQuotationPage({ projectId = null, embedded = false, onSummarySta
         purchase_qty: row.purchase_qty ?? "",
         requested_qty: row.requested_qty ?? "",
         stock_status: getStockStatusName(row),
+        retrieval_status: row.retrieval_status || "No Action",
+        rejection_comment: row.rejection_comment || "",
       };
 
       return Object.entries(normalizedFilters).every(([key, filterValue]) => {
@@ -1079,6 +1103,80 @@ function ProjectQuotationPage({ projectId = null, embedded = false, onSummarySta
     setSaveNoItemsConfirmationOpen(false);
     await executeSummarySave(true);
   }, [executeSummarySave]);
+
+  const handleInitiateRetrieval = useCallback(async () => {
+    if (!summary?.id) return;
+    setInitiatingRetrieval(true);
+    setItemStatus(null);
+    try {
+      const response = await initiateQuotationItemRetrieval(summary.id);
+      if (response?.quotation) {
+        setSummary(response.quotation);
+      }
+      if (Array.isArray(response?.items)) {
+        setItems(response.items);
+      } else {
+        await loadItemsForSummary(summary.id);
+      }
+      setItemStatus({
+        type: "success",
+        message: response?.message || "Item retrieval initiated successfully. Items moved to Item Requested.",
+      });
+    } catch (error) {
+      setItemStatus({
+        type: "error",
+        message: error?.message || "Failed to initiate item retrieval.",
+      });
+    } finally {
+      setInitiatingRetrieval(false);
+    }
+  }, [loadItemsForSummary, summary?.id]);
+
+  const handleOpenReturnModal = useCallback((row) => {
+    const max = toNumber(row?.accepted_qty) || toNumber(row?.requested_qty);
+    setReturnItemTarget(row);
+    setReturnQtyModal({
+      open: true,
+      maxQty: max,
+      value: "",
+      error: "",
+    });
+  }, []);
+
+  const closeReturnQtyModal = useCallback(() => {
+    setReturnQtyModal({ open: false, maxQty: 0, value: "", error: "" });
+    setReturnItemTarget(null);
+  }, []);
+
+  const confirmReturnQtyModal = useCallback(async () => {
+    const trimmedValue = String(returnQtyModal.value || "").trim();
+    const numericValue = toNumber(trimmedValue);
+    const maxQty = toNumber(returnQtyModal.maxQty);
+    if (!trimmedValue || numericValue <= 0) {
+      setReturnQtyModal((prev) => ({ ...prev, error: "Enter a valid return quantity greater than 0." }));
+      return;
+    }
+    if (numericValue - maxQty > 0.0001) {
+      setReturnQtyModal((prev) => ({ ...prev, error: `Return Qty cannot exceed accepted quantity ${maxQty}.` }));
+      return;
+    }
+    if (!returnItemTarget?.costing_id || !returnItemTarget?.costing_item_id || !summary?.id) return;
+    setReturningItem(true);
+    try {
+      await updateProjectCostingItem(returnItemTarget.costing_id, returnItemTarget.costing_item_id, {
+        retrieval_status_name: "Item Return",
+        return_qty: trimmedValue,
+      });
+      await refreshSelectedSummary(summary.id);
+      await loadItemsForSummary(summary.id);
+      setItemStatus({ type: "success", message: `FIFO return request created for ${trimmedValue} quantity.` });
+      closeReturnQtyModal();
+    } catch (err) {
+      setReturnQtyModal((prev) => ({ ...prev, error: err?.message || "Failed to create return request." }));
+    } finally {
+      setReturningItem(false);
+    }
+  }, [closeReturnQtyModal, loadItemsForSummary, refreshSelectedSummary, returnItemTarget, returnQtyModal.maxQty, returnQtyModal.value, summary?.id]);
 
   const removeSummary = useCallback(async (summaryRow) => {
     const quotationId = summaryRow?.id;
@@ -1828,6 +1926,36 @@ function ProjectQuotationPage({ projectId = null, embedded = false, onSummarySta
                 <button type="button" className="crud-add-btn" onClick={openAddItemModal} disabled={isQuotationReadOnly}>
                   <BsPlusCircleFill aria-hidden="true" /> Add Item
                 </button>
+                <button
+                  type="button"
+                  className="crud-add-btn"
+                  style={summary?.retrieval_initiated && !summary?.has_no_action_items ? { backgroundColor: "#0f766e", borderColor: "#0f766e" } : undefined}
+                  onClick={handleInitiateRetrieval}
+                  disabled={
+                    initiatingRetrieval
+                    || !isSavedCompletedQuotation
+                    || !items.length
+                    || (Boolean(summary?.retrieval_initiated) && !Boolean(summary?.has_no_action_items))
+                    || Boolean(summary?.has_newer_completed_revision)
+                  }
+                  title={
+                    summary?.retrieval_initiated && !summary?.has_no_action_items
+                      ? "Item retrieval already initiated for all items"
+                      : summary?.has_newer_completed_revision
+                      ? "A newer Completed quotation revision exists for this project"
+                      : !isSavedCompletedQuotation
+                      ? "Save quotation as Completed (customer-approved) first"
+                      : !items.length
+                      ? "Add items first"
+                      : "Start item retrieval process for this approved quotation"
+                  }
+                >
+                  {summary?.retrieval_initiated && !summary?.has_no_action_items
+                    ? "Retrieval Initiated"
+                    : initiatingRetrieval
+                    ? "Initiating..."
+                    : "Initiate Item Retrieval"}
+                </button>
               </div>
             </CardHeader>
             <CardBody className="pq-card-body">
@@ -1891,6 +2019,8 @@ function ProjectQuotationPage({ projectId = null, embedded = false, onSummarySta
                       <th>Item Name</th>
                       <th>Item Code</th>
                       <th className="project-costing-table__right">Requested Qty</th>
+                      <th>Retrieval Status</th>
+                      <th>Rejection Comment</th>
                       <th className="project-costing-table__center">Actions</th>
                     </tr>
                     <tr>
@@ -1900,16 +2030,20 @@ function ProjectQuotationPage({ projectId = null, embedded = false, onSummarySta
                       <th><input className="users-table__filter-input" type="text" placeholder="Filter" value={itemColumnFilters.item_name} onChange={(event) => setItemColumnFilters((prev) => ({ ...prev, item_name: event.target.value }))} /></th>
                       <th><input className="users-table__filter-input" type="text" placeholder="Filter" value={itemColumnFilters.item_code} onChange={(event) => setItemColumnFilters((prev) => ({ ...prev, item_code: event.target.value }))} /></th>
                       <th><input className="users-table__filter-input" type="text" placeholder="Filter" value={itemColumnFilters.requested_qty} onChange={(event) => setItemColumnFilters((prev) => ({ ...prev, requested_qty: event.target.value }))} /></th>
+                      <th><input className="users-table__filter-input" type="text" placeholder="Filter" value={itemColumnFilters.retrieval_status} onChange={(event) => setItemColumnFilters((prev) => ({ ...prev, retrieval_status: event.target.value }))} /></th>
+                      <th><input className="users-table__filter-input" type="text" placeholder="Filter" value={itemColumnFilters.rejection_comment} onChange={(event) => setItemColumnFilters((prev) => ({ ...prev, rejection_comment: event.target.value }))} /></th>
                       <th></th>
                     </tr>
                   </thead>
                   <tbody>
                     {filteredItems.length === 0 ? (
                       <tr>
-                        <td colSpan={7} className="project-costing-empty">No quotation items found.</td>
+                        <td colSpan={9} className="project-costing-empty">No quotation items found.</td>
                       </tr>
                     ) : filteredItems.map((row) => {
                       const rowCostType = row.cost_type?.name || row.cost_type_name || row.cost_type || "-";
+                      const retrievalName = row.retrieval_status || "No Action";
+                      const isAccepted = String(retrievalName).trim().toLowerCase() === "item accepted";
                       return (
                         <tr
                           key={row.id}
@@ -1923,6 +2057,10 @@ function ProjectQuotationPage({ projectId = null, embedded = false, onSummarySta
                           <td>{row.item_name || "-"}</td>
                           <td>{row.item_code || "-"}</td>
                           <td className="project-costing-table__right">{row.requested_qty}</td>
+                          <td>
+                            <span className={getRetrievalBadgeClass(retrievalName)}>{retrievalName}</span>
+                          </td>
+                          <td className="project-costing-comment-cell">{row.rejection_comment || "-"}</td>
                           <td className="project-costing-table__center" onClick={(e) => e.stopPropagation()}>
                             <div className="project-costing-inline-actions">
                               <button
@@ -1934,11 +2072,22 @@ function ProjectQuotationPage({ projectId = null, embedded = false, onSummarySta
                               >
                                 <BsPencilSquare aria-hidden="true" />
                               </button>
+                              {isAccepted && row.costing_id && row.costing_item_id ? (
+                                <button
+                                  type="button"
+                                  className="users-action users-action--edit"
+                                  title="Return item (FIFO)"
+                                  style={{ color: "#d97706" }}
+                                  onClick={() => handleOpenReturnModal(row)}
+                                >
+                                  <BsArrowCounterclockwise aria-hidden="true" />
+                                </button>
+                              ) : null}
                               <button
                                 type="button"
                                 className="users-action users-action--delete"
                                 onClick={() => removeItem(row.id)}
-                                disabled={isQuotationReadOnly}
+                                disabled={isQuotationReadOnly || isAccepted || String(retrievalName).trim().toLowerCase() !== "no action"}
                                 title={isQuotationReadOnly ? "Completed quotation is read-only for non-admin users" : "Delete"}
                               >
                                 <BsTrashFill aria-hidden="true" />
@@ -2087,6 +2236,41 @@ function ProjectQuotationPage({ projectId = null, embedded = false, onSummarySta
               ))}
             </ul>
           </div>
+        </div>
+      </ConfirmPopupModal>
+
+      <ConfirmPopupModal
+        open={returnQtyModal.open}
+        className="pq-confirm-modal--return-qty"
+        type={returnQtyModal.error ? "warning" : "info"}
+        title="Set Return Quantity"
+        message={`Enter return quantity (max ${returnQtyModal.maxQty}). Stock will be returned to GRNs using FIFO order.`}
+        confirmLabel="Confirm Return"
+        cancelLabel="Cancel"
+        onConfirm={confirmReturnQtyModal}
+        onCancel={closeReturnQtyModal}
+        confirmDisabled={returningItem}
+        cancelDisabled={returningItem}
+      >
+        <div className="project-costing-modal-content">
+          <label className="project-costing-form-label">
+            Return Qty
+            <input
+              type="number"
+              min="0.01"
+              step="any"
+              className="project-costing-input project-costing-input--numeric"
+              value={returnQtyModal.value}
+              onChange={(event) => setReturnQtyModal((prev) => ({ ...prev, value: event.target.value, error: "" }))}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  confirmReturnQtyModal();
+                }
+              }}
+            />
+          </label>
+          {returnQtyModal.error ? <p className="project-costing-text--error">{returnQtyModal.error}</p> : null}
         </div>
       </ConfirmPopupModal>
 

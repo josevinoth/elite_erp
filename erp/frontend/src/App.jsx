@@ -217,7 +217,7 @@ function App() {
                         />
                         <Route
                             path="/projects/project-costing"
-                            element={secureRoute(<ProjectCostingPage />)}
+                            element={<Navigate to="/projects/quotation" replace />}
                         />
                         <Route
                             path="/stock-retrieval"
