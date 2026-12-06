@@ -13,7 +13,7 @@ def _as_decimal(value, default="0"):
 
 
 def resolve_lce_cost_for_item(item_code):
-    from ..sub_models.item_code_name import ItemCodeName
+    from ..sub_models.lab_furniture_item import LabFurnitureItem
     from ..sub_models.lce_estimate import LCEEstimate, LCEEstimateItem
     from ..sub_models.stock_purchase import StockPurchaseItem
 
@@ -22,14 +22,14 @@ def resolve_lce_cost_for_item(item_code):
         return Decimal("0.000")
 
     # 0. Check explicit active LCE cost selected in Item Master
-    master_code_obj = ItemCodeName.objects.filter(item_code__iexact=normalized_code).only("active_lce_cost").first()
+    master_code_obj = LabFurnitureItem.objects.filter(item_code__iexact=normalized_code).only("active_lce_cost").first()
     if master_code_obj and master_code_obj.active_lce_cost is not None and master_code_obj.active_lce_cost > 0:
         return _quantize(master_code_obj.active_lce_cost, "0.001")
 
     # 1. Check StockPurchaseItem with lce_cost
     sp_item = (
         StockPurchaseItem.objects.filter(
-            item_code__item_code_ref__item_code__iexact=normalized_code,
+            item_code__item_code__iexact=normalized_code,
             lce_cost__gt=0,
         )
         .order_by("-updated_at", "-id")
@@ -43,7 +43,7 @@ def resolve_lce_cost_for_item(item_code):
     # 2. Check LCEEstimateItem (highest LCE value on top)
     lce_item = (
         LCEEstimateItem.objects.filter(
-            item_code__item_code_ref__item_code__iexact=normalized_code,
+            item_code__item_code__iexact=normalized_code,
             lce_cost__gt=0,
         )
         .order_by("-lce_cost", "-updated_at", "-id")
@@ -55,7 +55,7 @@ def resolve_lce_cost_for_item(item_code):
     # 3. Check LCEEstimate
     est = (
         LCEEstimate.objects.filter(
-            item_code__item_code_ref__item_code__iexact=normalized_code,
+            item_code__item_code__iexact=normalized_code,
             lce_cost__gt=0,
         )
         .order_by("-lce_cost", "-updated_at", "-id")
@@ -75,7 +75,7 @@ def calculate_costs(item_code, requested_qty, actual_cost=None):
 
     costs = []
     if normalized_code:
-        purchase_rows = StockPurchaseItem.objects.filter(item_code__item_code_ref__item_code__iexact=normalized_code).only(
+        purchase_rows = StockPurchaseItem.objects.filter(item_code__item_code__iexact=normalized_code).only(
             "lce_cost",
             "unit_price",
             "purchase_qty",

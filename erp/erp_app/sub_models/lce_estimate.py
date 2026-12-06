@@ -94,7 +94,7 @@ class LCEEstimate(models.Model):
         from .stock_purchase import StockPurchaseItem
         rows = StockPurchaseItem.objects.filter(
             models.Q(item_code=self.item_code) |
-            models.Q(item_code__item_code_ref__item_code__iexact=self.item_code.item_code)
+            models.Q(item_code__item_code__iexact=self.item_code.item_code)
         )
         costs = []
         for r in rows:
@@ -179,7 +179,7 @@ class LCEEstimateItem(models.Model):
         from .stock_purchase import StockPurchaseItem
         rows = StockPurchaseItem.objects.filter(
             models.Q(item_code=self.item_code) |
-            models.Q(item_code__item_code_ref__item_code__iexact=self.item_code.item_code)
+            models.Q(item_code__item_code__iexact=self.item_code.item_code)
         )
         costs = []
         for r in rows:

@@ -1,4 +1,4 @@
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 
 from django.core.exceptions import ValidationError
 from django.db import models
@@ -8,7 +8,6 @@ from django.db.models.functions import Coalesce
 from ..utils import calculate_costs, normalize_text
 from .CostType_mod import CostTypeInfo
 from .item_category import ItemCategory
-from .item_costing_mod import ItemCostingInfo
 from .item_type_mod import ItemType_info
 from .lab_furniture_item import LabFurnitureItem
 from .project_quotation_summary_mod import ProjectQuotationSummaryInfo
@@ -34,6 +33,10 @@ def _as_decimal(value, default="0"):
         return Decimal(str(default))
 
 
+def _q2(value):
+    return _as_decimal(value).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
 def _resolve_material_item(item_category, item_name, item_code):
     if item_code:
         return item_code
@@ -47,7 +50,7 @@ def _resolve_material_item(item_category, item_name, item_code):
 
     matches = LabFurnitureItem.objects.select_related("item_category").filter(
         item_category=item_category,
-        item_name_ref__item_name__iexact=normalized_name,
+        item_name__iexact=normalized_name,
     ).order_by("id")
     if matches.count() == 1:
         return matches.first()
@@ -59,16 +62,8 @@ def _resolve_cost_per_qty(item_code):
     if not normalized_code:
         return Decimal("0")
 
-    latest_item_cost = (
-        ItemCostingInfo.objects.filter(ic_item_code__iexact=normalized_code)
-        .order_by("-ic_updated_at", "-id")
-        .first()
-    )
-    if latest_item_cost and latest_item_cost.ic_cost is not None:
-        return _as_decimal(latest_item_cost.ic_cost)
-
     latest_purchase = (
-        StockPurchaseItem.objects.filter(item_code__item_code_ref__item_code__iexact=normalized_code)
+        StockPurchaseItem.objects.filter(item_code__item_code__iexact=normalized_code)
         .order_by("-updated_at", "-id")
         .first()
     )
@@ -85,7 +80,7 @@ def _resolve_purchase_qty(item_code, fallback=0):
     if not normalized_code:
         return _as_decimal(fallback)
 
-    aggregate = StockPurchaseItem.objects.filter(item_code__item_code_ref__item_code__iexact=normalized_code).aggregate(
+    aggregate = StockPurchaseItem.objects.filter(item_code__item_code__iexact=normalized_code).aggregate(
         total_qty=Coalesce(
             Sum(
                 Case(
@@ -106,7 +101,7 @@ def _has_purchase_history(item_code):
     normalized_code = normalize_text(getattr(item_code, "item_code", item_code)).upper()
     if not normalized_code:
         return False
-    return StockPurchaseItem.objects.filter(item_code__item_code_ref__item_code__iexact=normalized_code).exists()
+    return StockPurchaseItem.objects.filter(item_code__item_code__iexact=normalized_code).exists()
 
 
 def _resolve_stock_status_name(item_code, requested_qty, purchase_qty):
@@ -309,9 +304,6 @@ class ProjectQuotationItemInfo(models.Model):
             self.item_type = getattr(resolved_master, "item_type", self.item_type)
             # Keep existing purchase_qty for legacy rows if no stock quantity exists yet.
             self.purchase_qty = _resolve_purchase_qty(resolved_master, fallback=self.purchase_qty)
-            allow_over_request = bool(getattr(self, "_allow_requested_qty_override", False))
-            if self.requested_qty > self.purchase_qty and not allow_over_request:
-                raise ValidationError({"requested_qty": "Requested qty is greater that available qty. still you liek to add this for quotation?"})
             _sync_dimensions_from_item_master(self, resolved_master)
 
             actual_override = None if self.actual_cost == 0 else self.actual_cost
@@ -342,6 +334,22 @@ class ProjectQuotationItemInfo(models.Model):
             self.stock_status = _resolve_stock_status(StockStatusInfo.STATUS_IN_STOCK)
 
         validate_project_quotation_hierarchy(self.quotation_number, candidate=self)
+
+        # Ensure all DecimalField(decimal_places=2) values are quantized to 2 decimals before full_clean()
+        for field_name in (
+            "requested_qty",
+            "purchase_qty",
+            "cost_per_qty",
+            "max_cost",
+            "min_cost",
+            "actual_cost",
+            "total_cost",
+            "length",
+            "width",
+            "height",
+            "volume",
+        ):
+            setattr(self, field_name, _q2(getattr(self, field_name, 0)))
 
     def save(self, *args, **kwargs):
         self.full_clean()

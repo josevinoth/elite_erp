@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import Select from "react-select";
 import { BsPencilSquare, BsPlusCircleFill, BsXCircleFill } from "react-icons/bs";
 import { Card, CardHeader, CardBody } from "../components/Card";
 
@@ -7,12 +8,13 @@ const toNumber = (value) => {
     return Number.isFinite(parsed) ? parsed : 0;
 };
 
-const toCurrency = (value) => (Math.round((value + Number.EPSILON) * 100) / 100).toFixed(2);
+const toCurrency = (value, digits = 2) =>
+    (Math.round((toNumber(value) + Number.EPSILON) * 10 ** digits) / 10 ** digits).toFixed(digits);
 
-const computeRowTotalAfterTax = (total_price, tax) => {
+const computeRowTotalAfterTax = (total_price, tax, digits = 2) => {
     const tp = toNumber(total_price);
     const t = toNumber(tax);
-    return toCurrency(tp + tp * (t / 100));
+    return toCurrency(tp + tp * (t / 100), digits);
 };
 
 const EMPTY_FORM = {
@@ -42,6 +44,7 @@ function StockPurchaseItemModal({
     itemTypeOptions = [],
     uomOptions = [],
     existingItems = [],
+    currencyDecimals = 2,
 }) {
     const isEditMode = Boolean(itemToEdit);
     const [form, setForm] = useState(EMPTY_FORM);
@@ -86,35 +89,24 @@ function StockPurchaseItemModal({
         return itemMasterOptions.find((item) => String(item.id || "") === normalizedId) || null;
     };
 
-    const itemCodesForSelection = useMemo(() => {
+    const combinedItemOptions = useMemo(() => {
         return itemMasterOptions
-            .filter((item) => !form.item_category_id || String(item.item_category_id || "") === String(form.item_category_id))
-            .map((item) => ({
-                id: String(item.id || ""),
-                code: String(item.item_code || ""),
-                name: String(item.item_name || ""),
-                categoryId: String(item.item_category_id || ""),
-            }))
-            .filter((item) => item.id && item.code)
-            .sort((a, b) => a.code.localeCompare(b.code));
-    }, [itemMasterOptions, form.item_category_id]);
+            .map((item) => {
+                const catObj = categoryOptions.find((c) => String(c.id) === String(item.item_category_id || ""));
+                const catName = catObj?.name || item.item_category || "";
+                const itemName = String(item.item_name || "");
+                const itemCode = String(item.item_code || "");
+                const label = [catName, itemName, itemCode].filter(Boolean).join(" _ ");
+                return {
+                    value: String(item.id || ""),
+                    label,
+                };
+            })
+            .filter((opt) => opt.value && opt.label)
+            .sort((a, b) => a.label.localeCompare(b.label));
+    }, [itemMasterOptions, categoryOptions]);
 
-    const itemNamesForSelection = useMemo(() => {
-        return itemMasterOptions
-            .filter((item) => !form.item_category_id || String(item.item_category_id || "") === String(form.item_category_id))
-            .map((item) => ({
-                id: String(item.id || ""),
-                code: String(item.item_code || ""),
-                name: String(item.item_name || ""),
-                categoryId: String(item.item_category_id || ""),
-                category: String(item.item_category || ""),
-                uomId: item.uom_id ? String(item.uom_id) : "",
-            }))
-            .filter((item) => item.id && item.name)
-            .sort((a, b) => a.name.localeCompare(b.name));
-    }, [itemMasterOptions, form.item_category_id]);
-
-    const handleItemCodeSelect = (itemMasterId) => {
+    const handleItemSelect = (itemMasterId) => {
         setFormError("");
         if (!itemMasterId) {
             setForm((prev) => ({
@@ -123,50 +115,9 @@ function StockPurchaseItemModal({
                 item_code: "",
                 item_master_id: "",
                 item_name: "",
-            }));
-            return;
-        }
-
-        const selected = getItemMasterById(itemMasterId);
-        const selectedCategory = selected ? categoryOptions.find((c) => String(c.id) === String(selected.item_category_id || "")) : null;
-
-        setForm((prev) => ({
-            ...prev,
-            item_code_id: selected ? String(selected.id) : "",
-            item_code: selected ? String(selected.item_code || "") : "",
-            item_master_id: selected ? String(selected.id) : "",
-            item_name: selected ? String(selected.item_name || "") : "",
-            item_category_id: selected ? String(selected.item_category_id || "") : prev.item_category_id,
-            item_category: selected ? (selectedCategory?.name || selected.item_category || "") : prev.item_category,
-            item_type: selected ? String(selected.item_type || "BUY") : prev.item_type,
-            uom_id: selected?.uom_id ? String(selected.uom_id) : prev.uom_id,
-        }));
-    };
-
-    const handleCategorySelect = (categoryId) => {
-        setFormError("");
-        const selectedCategory = categoryOptions.find((c) => String(c.id) === String(categoryId || ""));
-        setForm((prev) => ({
-            ...prev,
-            item_category_id: String(categoryId || ""),
-            item_category: selectedCategory?.name || "",
-            item_code_id: "",
-            item_code: "",
-            item_master_id: "",
-            item_name: "",
-            uom_id: "",
-        }));
-    };
-
-    const handleItemNameSelect = (itemMasterId) => {
-        setFormError("");
-        if (!itemMasterId) {
-            setForm((prev) => ({
-                ...prev,
-                item_code_id: "",
-                item_code: "",
-                item_master_id: "",
-                item_name: "",
+                item_category_id: "",
+                item_category: "",
+                uom_id: "",
             }));
             return;
         }
@@ -195,8 +146,8 @@ function StockPurchaseItemModal({
             const price = field === "unit_price" ? val : prev.unit_price;
             const taxRate = field === "tax" ? val : prev.tax;
 
-            const tp = toCurrency(toNumber(qty) * toNumber(price));
-            const tat = computeRowTotalAfterTax(tp, taxRate);
+            const tp = toCurrency(toNumber(qty) * toNumber(price), currencyDecimals);
+            const tat = computeRowTotalAfterTax(tp, taxRate, currencyDecimals);
 
             updated.total_price = tp;
             updated.total_after_tax = tat;
@@ -337,69 +288,41 @@ function StockPurchaseItemModal({
 
                     <form onSubmit={handleSubmit}>
                         <div style={{ display: "flex", flexDirection: "column", gap: "0.85rem" }}>
-                            {/* Item Code */}
+                            {/* Combined Item Searchable Dropdown (Category _ Name _ Code) */}
                             <div className="modal-field-row">
                                 <label className="modal-field-row__label">
-                                    Item Code <span style={{ color: "#ef4444" }}>*</span>
+                                    Item <span style={{ color: "#ef4444" }}>*</span>
                                 </label>
                                 <div className="modal-field-row__control">
-                                    <select
-                                        className="auth-input"
-                                        value={form.item_code_id}
-                                        onChange={(e) => handleItemCodeSelect(e.target.value)}
-                                        required
-                                    >
-                                        <option value="">Select item code</option>
-                                        {itemCodesForSelection.map((item) => (
-                                            <option key={`modal-code-${item.id}`} value={item.id}>
-                                                {item.code} {item.name ? `— ${item.name}` : ""}
-                                            </option>
-                                        ))}
-                                    </select>
-                                </div>
-                            </div>
-
-                            {/* Item Category */}
-                            <div className="modal-field-row">
-                                <label className="modal-field-row__label">
-                                    Item Category <span style={{ color: "#ef4444" }}>*</span>
-                                </label>
-                                <div className="modal-field-row__control">
-                                    <select
-                                        className="auth-input"
-                                        value={form.item_category_id}
-                                        onChange={(e) => handleCategorySelect(e.target.value)}
-                                        required
-                                    >
-                                        <option value="">Select category</option>
-                                        {categoryOptions.map((cat) => (
-                                            <option key={`modal-cat-${cat.id}`} value={cat.id}>
-                                                {cat.name}
-                                            </option>
-                                        ))}
-                                    </select>
-                                </div>
-                            </div>
-
-                            {/* Item Name */}
-                            <div className="modal-field-row">
-                                <label className="modal-field-row__label">
-                                    Item Name <span style={{ color: "#ef4444" }}>*</span>
-                                </label>
-                                <div className="modal-field-row__control">
-                                    <select
-                                        className="auth-input"
-                                        value={form.item_master_id}
-                                        onChange={(e) => handleItemNameSelect(e.target.value)}
-                                        required
-                                    >
-                                        <option value="">Select item name</option>
-                                        {itemNamesForSelection.map((item) => (
-                                            <option key={`modal-name-${item.id}`} value={item.id}>
-                                                {item.name} {item.code ? `(${item.code})` : ""}
-                                            </option>
-                                        ))}
-                                    </select>
+                                    <Select
+                                        isSearchable
+                                        isClearable
+                                        placeholder="Search & select item (Category _ Name _ Code)..."
+                                        options={combinedItemOptions}
+                                        value={
+                                            form.item_master_id || form.item_code_id
+                                                ? combinedItemOptions.find(
+                                                      (opt) => opt.value === String(form.item_master_id || form.item_code_id)
+                                                  ) || null
+                                                : null
+                                        }
+                                        onChange={(selected) => handleItemSelect(selected ? selected.value : "")}
+                                        menuPortalTarget={typeof document !== "undefined" ? document.body : null}
+                                        styles={{
+                                            menuPortal: (base) => ({ ...base, zIndex: 3500 }),
+                                            control: (base) => ({
+                                                ...base,
+                                                minHeight: "38px",
+                                                fontSize: "0.9rem",
+                                                borderColor: "var(--border, #cbd5e1)",
+                                            }),
+                                            menu: (base) => ({ ...base, fontSize: "0.88rem" }),
+                                            option: (base, state) => ({
+                                                ...base,
+                                                color: state.isSelected ? "#ffffff" : "#1e293b",
+                                            }),
+                                        }}
+                                    />
                                 </div>
                             </div>
 

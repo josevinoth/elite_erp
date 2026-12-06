@@ -133,7 +133,7 @@ def create_project_template_api_view(request):
 
             lab_item = LabFurnitureItem.objects.filter(pk=item_code_id).first()
             if not lab_item:
-                lab_item = LabFurnitureItem.objects.filter(item_code_ref__item_code__iexact=str(item_code_id).strip()).first()
+                lab_item = LabFurnitureItem.objects.filter(item_code__iexact=str(item_code_id).strip()).first()
             if lab_item:
                 ProjectTemplateItem.objects.create(
                     template=template,
@@ -202,7 +202,7 @@ def project_template_detail_api_view(request, pk):
 
                 lab_item = LabFurnitureItem.objects.filter(pk=item_code_id).first()
                 if not lab_item:
-                    lab_item = LabFurnitureItem.objects.filter(item_code_ref__item_code__iexact=str(item_code_id).strip()).first()
+                    lab_item = LabFurnitureItem.objects.filter(item_code__iexact=str(item_code_id).strip()).first()
                 if lab_item:
                     payload_item_ids.add(lab_item.id)
                     if lab_item.id in existing_items_map:

@@ -19,6 +19,7 @@ import {
 import { getSessionUser } from "../services/sessionUser";
 import { Card, CardHeader, CardBody } from "../components/Card";
 import ConfirmPopupModal from "../components/ConfirmPopupModal";
+import SupplierPurchaseSection from "../components/SupplierPurchaseSection";
 import "../styles/LCAAddPage.css";
 
 const OTHER_CHARGE_FIELDS = [
@@ -45,7 +46,6 @@ const EDITABLE_FIELDS = [
   ["bank_muscat_charge_advance_payment", "Bank Muscat Charge - Advance Payment"],
   ["bank_muscat_charge_balance_payment", "Bank Muscat Charge - Balance Payment"],
   ["freight_charge", "Freight Charge"],
-  ["customs_duty_omr", "Customs Duty (OMR)"],
   ["oman_customs_boe_charge_omr", "Oman Customs BOE Charge (OMR)"],
   ["rop_customs_inspection_charge", "ROP Customs Inspection Charge"],
   ["unloading_charge_muscat_stores_1", "Unloading Charge @ Muscat Stores 1"],
@@ -59,6 +59,7 @@ const FORMULA_FIELDS = [
   ["balance_payment_value", "Balance Payment Value"],
   ["balance_payment_value_omr", "Balance Payment Value (OMR)"],
   ["total_supplier_price_omr", "Total Supplier Price (OMR)"],
+  ["customs_duty_omr", "Customs Duty (OMR)"],
   ["total", "Total (OMR)"],
   ["cost_factor", "Cost Factor"],
 ];
@@ -71,8 +72,17 @@ const EXTRA_FIELDS = [
   "foreign_currency_id",
 ];
 
+const DEFAULT_FIELD_VALUES = {
+  bank_exchange_rate: "1",
+  bank_exchange_rate_balance: "1",
+  oman_customs_boe_charge_omr: "15",
+  rop_customs_inspection_charge: "20",
+  unloading_charge_muscat_stores_1: "20",
+  unloading_charge_muscat_stores_2: "20",
+};
+
 const DEFAULT_FORM = Object.fromEntries(
-  [...EDITABLE_FIELDS, ...FORMULA_FIELDS].map(([k]) => [k, "0"])
+  [...EDITABLE_FIELDS, ...FORMULA_FIELDS].map(([k]) => [k, DEFAULT_FIELD_VALUES[k] ?? "0"])
 );
 EXTRA_FIELDS.forEach((key) => {
   DEFAULT_FORM[key] = "";
@@ -96,8 +106,8 @@ const toNumber = (value) => {
   return Number.isFinite(p) ? p : 0;
 };
 
-const toFixed = (value, digits = 2) =>
-  String(Math.round((value + Number.EPSILON) * 10 ** digits) / 10 ** digits);
+const toFixed = (value, digits = 3) =>
+  (Math.round((toNumber(value) + Number.EPSILON) * 10 ** digits) / 10 ** digits).toFixed(digits);
 
 const calculateLinkedItemsTotalPrice = (items = []) =>
   items.reduce((sum, item) => sum + toNumber(item.total_price), 0);
@@ -148,7 +158,7 @@ const calculateFormulas = (nextForm) => {
   const bankMuscatAdvance = toNumber(nextForm.bank_muscat_charge_advance_payment);
   const bankMuscatBalance = toNumber(nextForm.bank_muscat_charge_balance_payment);
   const freight = toNumber(nextForm.freight_charge);
-  const customs = toNumber(nextForm.customs_duty_omr);
+  const customs = (totalSupplierPriceOmr + freight) * 1.01 * 0.05;
   const boe = toNumber(nextForm.oman_customs_boe_charge_omr);
   const rop = toNumber(nextForm.rop_customs_inspection_charge);
   const unload1 = toNumber(nextForm.unloading_charge_muscat_stores_1);
@@ -171,6 +181,7 @@ const calculateFormulas = (nextForm) => {
 
   return {
     ...nextForm,
+    customs_duty_omr: toFixed(customs, 3),
     total_supplier_price: toFixed(totalSupplierPrice, 3),
     advance_payment_value_omr: toFixed(advancePaymentValueOmr, 3),
     balance_payment_value: toFixed(balancePaymentValue, 3),
@@ -324,12 +335,12 @@ function LCAAddPage() {
   const [form, setForm] = useState(DEFAULT_FORM);
   const [currencies, setCurrencies] = useState([]);
   const [chargeTypeOptions, setChargeTypeOptions] = useState([]);
-  const [settlementRows, setSettlementRows] = useState([]);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState("");
 
   const [stockPurchaseOptions, setStockPurchaseOptions] = useState([]);
+  const [vendorDetailId, setVendorDetailId] = useState(null);
   const [selectedPurchaseIds, setSelectedPurchaseIds] = useState([]);
   const [linkedItems, setLinkedItems] = useState([]);
   const [selectedItemIds, setSelectedItemIds] = useState([]);
@@ -338,9 +349,8 @@ function LCAAddPage() {
   const [modalLoading, setModalLoading] = useState(false);
   const [modalItems, setModalItems] = useState([]);
 
-  // Accordion section states (default closed)
-  const [paymentHistoryOpen, setPaymentHistoryOpen] = useState(false);
-  const [linkedItemsOpen, setLinkedItemsOpen] = useState(false);
+  // Accordion section states
+  const [linkedItemsOpen, setLinkedItemsOpen] = useState(true);
 
   useEffect(() => {
     let alive = true;
@@ -374,8 +384,8 @@ function LCAAddPage() {
         const records = Array.isArray(spData?.stock_purchases)
           ? spData.stock_purchases
           : Array.isArray(spData?.vendor_details)
-          ? spData.vendor_details
-          : [];
+            ? spData.vendor_details
+            : [];
         if (records.length) {
           const options = records.map((v) => {
             const inv = v.invoice_number ? ` | Inv: ${v.invoice_number}` : "";
@@ -408,17 +418,10 @@ function LCAAddPage() {
         });
         setForm(calculateFormulas(nextForm));
 
-        const rows = Array.isArray(actuals.balance_settlements)
-          ? actuals.balance_settlements.map((r, idx) => ({
-              ...r,
-              rowId: r.id || `settlement_${idx}_${Date.now()}`,
-            }))
-          : [];
-        setSettlementRows(rows);
-
         const items = Array.isArray(actuals.purchase_items) ? actuals.purchase_items : [];
         setLinkedItems(items);
         setSelectedItemIds(items.map((i) => i.id));
+        setVendorDetailId(actuals.vendor_detail_id || null);
       } catch (err) {
         if (!alive) return;
         setStatus(err.message || "Failed to load LCA record.");
@@ -476,47 +479,6 @@ function LCAAddPage() {
       alert(err.message || "Failed to create charge type.");
     }
   };
-
-  const addSettlementRow = () => {
-    setSettlementRows((prev) => [
-      ...prev,
-      {
-        rowId: `new_${Date.now()}_${Math.random()}`,
-        settlement_date: new Date().toISOString().slice(0, 10),
-        foreign_currency_id: form.foreign_currency_id || "",
-        payment_amount: "0",
-        factor: "0",
-        value: "0",
-      },
-    ]);
-  };
-
-  const removeSettlementRow = (rowId) => {
-    setSettlementRows((prev) => prev.filter((r) => r.rowId !== rowId));
-  };
-
-  const handleSettlementChange = (rowId, key, value) => {
-    setSettlementRows((prev) =>
-      prev.map((r) => (r.rowId === rowId ? { ...r, [key]: value } : r))
-    );
-  };
-
-  const settlementRowsWithValue = useMemo(
-    () =>
-      settlementRows.length
-        ? settlementRows
-        : [
-            {
-              rowId: "initial_row",
-              settlement_date: new Date().toISOString().slice(0, 10),
-              foreign_currency_id: form.foreign_currency_id || "",
-              payment_amount: "0",
-              factor: "0",
-              value: "0",
-            },
-          ],
-    [settlementRows, form.foreign_currency_id]
-  );
 
   const togglePurchaseId = (val) => {
     setSelectedPurchaseIds((prev) =>
@@ -579,19 +541,8 @@ function LCAAddPage() {
 
     const payload = {
       ...form,
+      vendor_detail_id: vendorDetailId,
       item_ids: selectedItemIds,
-      balance_settlements: settlementRowsWithValue
-        .filter(
-          (r) =>
-            (String(r.settlement_date || "").trim() && (toNumber(r.payment_amount) !== 0 || toNumber(r.factor) !== 0)) ||
-            (toNumber(r.payment_amount) !== 0 && toNumber(r.factor) !== 0)
-        )
-        .map((r) => ({
-          settlement_date: String(r.settlement_date || "").trim() || new Date().toISOString().slice(0, 10),
-          foreign_currency_id: r.foreign_currency_id || form.foreign_currency_id,
-          payment_amount: r.payment_amount,
-          factor: r.factor,
-        })),
       created_by: getSessionUser()?.username || "System",
     };
 
@@ -626,7 +577,7 @@ function LCAAddPage() {
           }}
           style={{ width: "100%", display: "flex", flexDirection: "column", alignItems: "center" }}
         >
-          {/* ========== CARD 3: Linked Purchase Items (Default Closed Accordion) ========== */}
+          {/* ========== CARD 3: Supplier Purchase & Items ========== */}
           <Card className="lca-card lca-card--items mb-3 lca-accordion-card">
             <CardHeader
               className="lca-accordion-header"
@@ -636,7 +587,7 @@ function LCAAddPage() {
                 <span className="lca-accordion-icon">
                   {linkedItemsOpen ? <BsChevronDown /> : <BsChevronRight />}
                 </span>
-                <h3>Linked Purchase Invoice Items & Linked Purchase Items</h3>
+                <h3>Supplier Purchase Details & Items (Received Goods)</h3>
                 {linkedItems.length > 0 && (
                   <span className="vendor-card__badge" style={{ fontSize: "0.75rem", padding: "0.15rem 0.5rem" }}>
                     {linkedItems.length} item{linkedItems.length === 1 ? "" : "s"}
@@ -646,190 +597,30 @@ function LCAAddPage() {
             </CardHeader>
             {linkedItemsOpen && (
               <CardBody>
-                <div className="mb-3">
-                  <label
-                    className="col-form-label"
-                    style={{
-                      fontWeight: 600,
-                      display: "block",
-                      marginBottom: "0.25rem",
-                    }}
-                  >
-                    Purchase / Invoice
-                  </label>
-                  <div className="d-flex gap-2 align-items-center">
-                    <div style={{ flex: 1, position: "relative" }}>
-                      <details
-                        className="costing-selector-details"
-                        style={{ width: "100%" }}
-                      >
-                        <summary
-                          className="form-control"
-                          style={{
-                            cursor: "pointer",
-                            display: "flex",
-                            alignItems: "center",
-                            justifyContent: "space-between",
-                          }}
-                        >
-                          <span
-                            style={{
-                              overflow: "hidden",
-                              textOverflow: "ellipsis",
-                              whiteSpace: "nowrap",
-                            }}
-                          >
-                            {selectedPurchaseLabel}
-                          </span>
-                          <span>▼</span>
-                        </summary>
-                        <div
-                          className="costing-selector-menu"
-                          style={{ width: "100%", zIndex: 100 }}
-                        >
-                          <div className="costing-inline-actions costing-inline-actions--compact">
-                            <button
-                              type="button"
-                              className="crud-add-btn"
-                              onClick={() =>
-                                setSelectedPurchaseIds(
-                                  stockPurchaseOptions.map((o) => o.value)
-                                )
-                              }
-                            >
-                              Select All
-                            </button>
-                            <button
-                              type="button"
-                              className="crud-add-btn crud-add-btn--neutral"
-                              onClick={() => setSelectedPurchaseIds([])}
-                            >
-                              Clear
-                            </button>
-                          </div>
-                          {stockPurchaseOptions.map((o) => (
-                            <label
-                              key={o.value}
-                              className="costing-selector-option"
-                            >
-                              <input
-                                type="checkbox"
-                                checked={selectedPurchaseIds.includes(o.value)}
-                                onChange={() => togglePurchaseId(o.value)}
-                              />
-                              <span>{o.label}</span>
-                            </label>
-                          ))}
-                        </div>
-                      </details>
-                    </div>
-                    <button
-                      type="button"
-                      className="crud-add-btn"
-                      onClick={handleShowItems}
-                      disabled={!selectedPurchaseIds.length || modalLoading}
-                      style={{ height: "36px", whiteSpace: "nowrap" }}
-                    >
-                      {modalLoading ? "Loading..." : "Show Items"}
-                    </button>
-                  </div>
-                  <small
-                    className="costing-inline-note"
-                    style={{
-                      display: "block",
-                      marginTop: "0.25rem",
-                      color: "#64748b",
-                    }}
-                  >
-                    Use checkboxes to select multiple purchase numbers.
-                  </small>
-                  {selectedItemIds.length > 0 ? (
-                    <p
-                      className="costing-status-text costing-status-text--success"
-                      style={{
-                        marginTop: "0.35rem",
-                        fontSize: "0.82rem",
-                        color: "#16a34a",
-                      }}
-                    >
-                      {selectedItemIds.length} item(s) selected &mdash; save to persist
-                      LCA link.
-                    </p>
-                  ) : null}
-                </div>
-
-                <div className="card-table-wrap">
-                  {linkedItems.length === 0 ? (
-                    <p
-                      className="users-status"
-                      style={{
-                        textAlign: "center",
-                        padding: "1rem",
-                        color: "#64748b",
-                      }}
-                    >
-                      No purchase items linked yet. Use the selector above to select
-                      items.
-                    </p>
-                  ) : (
-                    <table className="users-table">
-                      <thead>
-                        <tr>
-                          <th>GRN No.</th>
-                          <th>Purchase No.</th>
-                          <th>Purchase Date</th>
-                          <th>Invoice No.</th>
-                          <th>Item Code</th>
-                          <th>Unit Cost</th>
-                          <th>Qty</th>
-                          <th>Total Price</th>
-                          <th>Total Price After Tax / Unit</th>
-                          <th>LCA COST (OMR)/Unit</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {linkedItems.map((item) => {
-                          const lcaCost = toFixed(
-                            toNumber(item.total_price) *
-                              toNumber(form.cost_factor)
-                          );
-                          const perUnitLcaCost =
-                            toNumber(item.quantity) > 0
-                              ? toFixed(toNumber(lcaCost) / toNumber(item.quantity))
-                              : "-";
-                          return (
-                            <tr key={item.id}>
-                              <td>{item.grn_number}</td>
-                              <td>{item.purchase_number || "-"}</td>
-                              <td>{item.purchase_date || "-"}</td>
-                              <td>{item.invoice_number || "-"}</td>
-                              <td style={{ whiteSpace: "normal", minWidth: "180px", maxWidth: "230px", overflowWrap: "anywhere" }}>
-                                <div style={{ fontWeight: 600, color: "#0f172a" }}>{item.item_code || "—"}</div>
-                                <div style={{ fontSize: "0.78rem", color: "#64748b", marginTop: "0.15rem", lineHeight: "1.3", whiteSpace: "normal" }}>
-                                  {item.item_name || ""}
-                                  {item.item_category && item.item_category !== "—" ? ` • ${item.item_category}` : ""}
-                                </div>
-                              </td>
-                              <td>
-                                {item.unit_price ?? "0.00"} {selectedForeignCurrencyCode}
-                              </td>
-                              <td>{item.purchase_qty ?? item.quantity ?? "0"}</td>
-                              <td>
-                                {item.total_price} {selectedForeignCurrencyCode}
-                              </td>
-                              <td>
-                                {calculatePriceAfterTaxPerUnit(item)} {selectedForeignCurrencyCode}
-                              </td>
-                              <td>
-                                <strong>{perUnitLcaCost}</strong>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  )}
-                </div>
+                <SupplierPurchaseSection
+                  initialVendorDetailId={vendorDetailId}
+                  stockPurchaseOptions={stockPurchaseOptions}
+                  costFactor={form.cost_factor}
+                  selectedForeignCurrencyCode={selectedForeignCurrencyCode}
+                  currencyOptions={currencyOptions}
+                  foreignCurrencyId={form.foreign_currency_id}
+                  onForeignCurrencyChange={(val) => handleChange("foreign_currency_id", val)}
+                  onPurchaseSynced={({ vendorDetailId: vdId, items, itemIds }) => {
+                    if (vdId) setVendorDetailId(vdId);
+                    if (Array.isArray(items)) {
+                      setLinkedItems(items);
+                      const ids = Array.isArray(itemIds) ? itemIds : items.map((i) => i.id).filter(Boolean);
+                      setSelectedItemIds(ids);
+                      const calculatedExWorks = calculateLinkedItemsTotalPrice(items);
+                      setForm((prev) =>
+                        calculateFormulas({
+                          ...prev,
+                          ex_works_material_cost: toFixed(calculatedExWorks, 3),
+                        })
+                      );
+                    }
+                  }}
+                />
               </CardBody>
             )}
           </Card>
@@ -1231,15 +1022,18 @@ function LCAAddPage() {
                 </div>
 
                 {/* 18. CUSTOMS DUTY (OMR) */}
+                {/* 18. CUSTOMS DUTY (OMR) (Formula) */}
                 <div className="lca-field-pair">
                   <label className="lca-label">CUSTOMS DUTY (OMR)</label>
                   <div className="lca-input">
                     <input
                       type="number"
                       step="0.001"
-                      className="form-control lca-input--red"
+                      className="form-control lca-input--red lca-input--readonly"
                       value={form["customs_duty_omr"]}
-                      onChange={(e) => handleChange("customs_duty_omr", e.target.value)}
+                      readOnly
+                      disabled
+                      title="(Total Supplier Price OMR + Freight Charge) * 1.01 * 5%"
                     />
                   </div>
                 </div>
@@ -1347,141 +1141,19 @@ function LCAAddPage() {
             </CardBody>
           </Card>
 
-          {/* ========== CARD 2: Payment History (Default Closed Accordion) ========== */}
-          <Card className="lca-card mb-3 lca-accordion-card">
-            <CardHeader
-              className="lca-accordion-header"
-              onClick={() => setPaymentHistoryOpen((prev) => !prev)}
-            >
-              <div className="lca-accordion-title">
-                <span className="lca-accordion-icon">
-                  {paymentHistoryOpen ? <BsChevronDown /> : <BsChevronRight />}
-                </span>
-                <h3>Payment History</h3>
-                {settlementRowsWithValue.length > 0 && (
-                  <span className="vendor-card__badge" style={{ fontSize: "0.75rem", padding: "0.15rem 0.5rem" }}>
-                    {settlementRowsWithValue.length} record{settlementRowsWithValue.length === 1 ? "" : "s"}
-                  </span>
-                )}
-              </div>
-              <div onClick={(e) => e.stopPropagation()}>
-                <button
-                  type="button"
-                  className="crud-add-btn"
-                  onClick={() => {
-                    setPaymentHistoryOpen(true);
-                    addSettlementRow();
-                  }}
-                >
-                  + Add Settlement
-                </button>
-              </div>
-            </CardHeader>
-            {paymentHistoryOpen && (
-              <CardBody>
-                <p
-                  style={{
-                    marginTop: 0,
-                    marginBottom: "0.75rem",
-                    fontSize: "0.8rem",
-                    color: "#64748b",
-                  }}
-                >
-                  Final Value (OMR) = Factor x Amount.
-                </p>
-                <div className="card-table-wrap">
-                  <table className="users-table">
-                    <thead>
-                      <tr>
-                        <th>Payment Date</th>
-                        <th>{`Payment Amount (${selectedForeignCurrencyCode})`}</th>
-                        <th>BANK EXCHANGE RATE</th>
-                        <th>Amount (OMR)</th>
-                        <th>Action</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {settlementRowsWithValue.map((row) => (
-                        <tr key={row.rowId}>
-                          <td>
-                            <input
-                              type="date"
-                              className="form-control"
-                              value={row.settlement_date}
-                              onChange={(e) =>
-                                handleSettlementChange(
-                                  row.rowId,
-                                  "settlement_date",
-                                  e.target.value
-                                )
-                              }
-                            />
-                          </td>
-                          <td>
-                            <input
-                              type="number"
-                              step="0.001"
-                              className="form-control"
-                              value={row.payment_amount}
-                              onChange={(e) =>
-                                handleSettlementChange(
-                                  row.rowId,
-                                  "payment_amount",
-                                  e.target.value
-                                )
-                              }
-                            />
-                          </td>
-                          <td>
-                            <input
-                              type="number"
-                              step="any"
-                              className="form-control"
-                              value={row.factor}
-                              onChange={(e) =>
-                                handleSettlementChange(
-                                  row.rowId,
-                                  "factor",
-                                  e.target.value
-                                )
-                              }
-                              aria-label="BANK EXCHANGE RATE"
-                            />
-                          </td>
-                          <td>
-                            <input
-                              type="number"
-                              className="form-control"
-                              value={toFixed(
-                                toNumber(row.payment_amount) * toNumber(row.factor),
-                                3
-                              )}
-                              readOnly
-                              disabled
-                            />
-                          </td>
-                          <td>
-                            <button
-                              type="button"
-                              className="crud-add-btn crud-add-btn--neutral"
-                              style={{ padding: "0.25rem 0.65rem", fontSize: "0.78rem" }}
-                              onClick={() => removeSettlementRow(row.rowId)}
-                              disabled={settlementRowsWithValue.length <= 1}
-                            >
-                              Remove
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </CardBody>
-            )}
-          </Card>
-
           {/* ========== Bottom Page Actions ========== */}
           <div className="lca-page-actions" style={{ alignItems: "center", flexWrap: "wrap", gap: "0.75rem" }}>
+            {status ? (
+              <span
+                className={`users-status ${status.includes("success")
+                  ? "users-status--success"
+                  : "users-status--error"
+                  }`}
+                style={{ margin: 0, flex: "1 1 260px" }}
+              >
+                {status}
+              </span>
+            ) : null}
             <button
               type="submit"
               className="crud-add-btn"
@@ -1497,18 +1169,6 @@ function LCAAddPage() {
             >
               Cancel
             </button>
-            {status ? (
-              <span
-                className={`users-status ${
-                  status.includes("success")
-                    ? "users-status--success"
-                    : "users-status--error"
-                }`}
-                style={{ margin: 0, flex: "1 1 260px" }}
-              >
-                {status}
-              </span>
-            ) : null}
           </div>
         </form>
       )}

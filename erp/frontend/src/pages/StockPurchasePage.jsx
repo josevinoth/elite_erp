@@ -8,7 +8,7 @@ import {
 
 const COLUMNS = [
   { key: "purchase_id", label: "Purchase ID" },
-  { key: "vendor", label: "Vendor" },
+  { key: "vendor", label: "Supplier" },
   { key: "invoice_number", label: "Invoice #" },
   { key: "invoice_date", label: "Invoice Date" },
   { key: "items_count", label: "Items" },

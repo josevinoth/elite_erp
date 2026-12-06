@@ -208,6 +208,15 @@ def user_detail_api_view(request, user_id):
         return JsonResponse({"message": "User not found."}, status=404)
 
     if request.method == "DELETE":
+        is_super_admin = bool(
+            request.user.is_superuser
+            or request.user.groups.filter(name__iexact="Super Admin").exists()
+        )
+        if not is_super_admin:
+            return JsonResponse(
+                {"message": "Only Super Admin can delete users."},
+                status=403,
+            )
         if request.user.id == user.id:
             return JsonResponse({"message": "You cannot delete your own account."}, status=400)
         user.delete()

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import Select from "react-select";
 import PageLoader from "../components/PageLoader";
 import {
   BsArrowCounterclockwise,
@@ -501,7 +502,7 @@ function ProjectCostingPage({ projectId = null, projectCode = "", embedded = fal
               });
             }
           })
-          .catch(() => {});
+          .catch(() => { });
       }
     } catch (err) {
       setStatus({ type: "error", message: err.message || "Failed to load costing detail." });
@@ -577,6 +578,29 @@ function ProjectCostingPage({ projectId = null, projectCode = "", embedded = fal
       setSaving(false);
     }
   }, [loadList, openCosting, selectedProjectHasCosting, selectedProjectSelectionId]);
+
+  const handleCloneQuotation = useCallback(async () => {
+    if (!selectedQuotationId) {
+      setStatus({ type: "warning", message: "Please select a completed quotation to clone." });
+      return;
+    }
+
+    setSaving(true);
+    setStatus({ type: "", message: "" });
+    try {
+      const response = await generateProjectCosting(selectedQuotationId);
+      setStatus({ type: "success", message: response?.message || "Quotation cloned to Project Costing." });
+      setSelectedQuotationId("");
+      await loadList();
+      if (response?.costing?.id) {
+        await openCosting(response.costing.id);
+      }
+    } catch (err) {
+      setStatus({ type: "error", message: err.message || "Failed to clone quotation." });
+    } finally {
+      setSaving(false);
+    }
+  }, [loadList, openCosting, selectedQuotationId]);
 
   const promptDeleteCosting = useCallback(async (costingOrId) => {
     let costing = costingOrId;
@@ -1544,20 +1568,37 @@ function ProjectCostingPage({ projectId = null, projectCode = "", embedded = fal
         <p className={getPopupClass(status.type)}>{status.message}</p>
       ) : null}
 
-      <div className="project-costing-card project-costing-actions">
-        <select
-          className="auth-input"
-          value={selectedProjectSelectionId}
-          onChange={(e) => setSelectedProjectId(e.target.value)}
-          disabled={saving || loading || (embedded && !!projectId)}
-        >
-          <option value="">Select project</option>
-          {scopedProjectOptions.map((row) => (
-            <option key={row.id} value={String(row.id)}>
-              {row.project_id || "Project"} — {row.project_name || "Unnamed"}
-            </option>
-          ))}
-        </select>
+      <div className="project-costing-card project-costing-actions" style={{ flexWrap: "wrap", gap: "0.75rem" }}>
+        <div style={{ minWidth: "260px", flex: "1 1 260px", maxWidth: "420px" }}>
+          <Select
+            isSearchable
+            isClearable
+            placeholder="Search & select project..."
+            isDisabled={saving || loading || (embedded && !!projectId)}
+            options={scopedProjectOptions.map((row) => ({
+              value: String(row.id),
+              label: `${row.project_id || "Project"} — ${row.project_name || "Unnamed"}`,
+            }))}
+            value={
+              selectedProjectSelectionId
+                ? scopedProjectOptions
+                  .map((row) => ({
+                    value: String(row.id),
+                    label: `${row.project_id || "Project"} — ${row.project_name || "Unnamed"}`,
+                  }))
+                  .find((opt) => opt.value === String(selectedProjectSelectionId)) || null
+                : null
+            }
+            onChange={(selected) => setSelectedProjectId(selected ? selected.value : "")}
+            menuPortalTarget={typeof document !== "undefined" ? document.body : null}
+            styles={{
+              menuPortal: (base) => ({ ...base, zIndex: 3500 }),
+              control: (base) => ({ ...base, minHeight: "38px", fontSize: "0.9rem" }),
+              option: (base, state) => ({ ...base, color: state.isSelected ? "#ffffff" : "#1e293b" }),
+              singleValue: (base) => ({ ...base, color: "#1e293b" }),
+            }}
+          />
+        </div>
 
         <button
           type="button"
@@ -1567,8 +1608,59 @@ function ProjectCostingPage({ projectId = null, projectCode = "", embedded = fal
         >
           {saving ? "Processing…" : "Add Project Costing"}
         </button>
+
+        <span style={{ width: "1px", height: "28px", background: "var(--border, #cbd5e1)", margin: "0 0.25rem" }} aria-hidden="true" />
+
+        <div style={{ minWidth: "300px", flex: "1 1 320px", maxWidth: "480px" }}>
+          <Select
+            isSearchable
+            isClearable
+            placeholder="Search & select completed quotation..."
+            isDisabled={saving || loading}
+            options={scopedQuotationOptions.map((q) => ({
+              value: String(q.id),
+              label:
+                q.label ||
+                `${q.quotation_number} (${[q.project_code, q.project_name, q.customer_name, `R${q.revision_number || 1}`]
+                  .filter(Boolean)
+                  .join("_")})`,
+            }))}
+            value={
+              selectedQuotationId
+                ? scopedQuotationOptions
+                  .map((q) => ({
+                    value: String(q.id),
+                    label:
+                      q.label ||
+                      `${q.quotation_number} (${[q.project_code, q.project_name, q.customer_name, `R${q.revision_number || 1}`]
+                        .filter(Boolean)
+                        .join("_")})`,
+                  }))
+                  .find((opt) => opt.value === String(selectedQuotationId)) || null
+                : null
+            }
+            onChange={(selected) => setSelectedQuotationId(selected ? selected.value : "")}
+            menuPortalTarget={typeof document !== "undefined" ? document.body : null}
+            styles={{
+              menuPortal: (base) => ({ ...base, zIndex: 3500 }),
+              control: (base) => ({ ...base, minHeight: "38px", fontSize: "0.9rem" }),
+              option: (base, state) => ({ ...base, color: state.isSelected ? "#ffffff" : "#1e293b" }),
+              singleValue: (base) => ({ ...base, color: "#1e293b" }),
+            }}
+          />
+        </div>
+
+        <button
+          type="button"
+          className="crud-add-btn"
+          onClick={handleCloneQuotation}
+          disabled={saving || loading || !selectedQuotationId}
+        >
+          {saving ? "Cloning…" : "Clone Quotation"}
+        </button>
+
         {selectedProjectSelectionId && selectedProjectHasCosting ? (
-          <p className="project-costing-popup project-costing-popup--warning" style={{ margin: "0.5rem 0 0" }}>
+          <p className="project-costing-popup project-costing-popup--warning" style={{ margin: "0.5rem 0 0", width: "100%" }}>
             A project costing already exists for the selected project.
           </p>
         ) : null}
@@ -1694,8 +1786,8 @@ function ProjectCostingPage({ projectId = null, projectCode = "", embedded = fal
           deleteCostingModal.checking
             ? "Checking Downstream Links..."
             : deleteCostingModal.canDelete
-            ? "Confirm Delete Project Costing"
-            : "Cannot Delete Project Costing"
+              ? "Confirm Delete Project Costing"
+              : "Cannot Delete Project Costing"
         }
         message={deleteCostingModal.message}
         confirmLabel={

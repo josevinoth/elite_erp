@@ -178,17 +178,17 @@ function VendorsListPage() {
   return (
     <section className="module-page vendor-page">
       <div className="crud-page__header vendor-page__header">
-        <h1 className="module-page__title module-page__title--vendors">Vendors</h1>
+        <h1 className="module-page__title module-page__title--vendors">Suppliers</h1>
         <div className="crud-page__header-tools">
           <div className="vendor-search-wrap">
             <BsSearch className="vendor-search-icon" aria-hidden="true" />
             <input
               type="search"
               className="crud-page__search-input"
-              placeholder="Search vendors..."
+              placeholder="Search suppliers..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              aria-label="Search vendors"
+              aria-label="Search suppliers"
             />
           </div>
           <button
@@ -197,7 +197,7 @@ function VendorsListPage() {
             onClick={() => navigate("/vendors/add")}
           >
             <BsPlusCircleFill aria-hidden="true" />
-            <span>Add Vendor</span>
+            <span>Add Supplier</span>
           </button>
         </div>
       </div>
@@ -206,20 +206,19 @@ function VendorsListPage() {
         <p className={`users-status users-status--${status.type}`}>{status.message}</p>
       ) : null}
 
-      {loading ? <p className="users-status">Loading vendors...</p> : null}
+      {loading ? <p className="users-status">Loading suppliers...</p> : null}
 
       {!loading ? (
         <div className="users-table-wrap vendor-table-wrap">
           <table className="users-table vendor-table">
             <thead>
               <tr>
-                <th>Vendor Code</th>
-                <th>Vendor Name</th>
+                <th>Supplier Code</th>
+                <th>Supplier Name</th>
                 <th>Contact Person</th>
                 <th>Phone</th>
                 <th>Email</th>
                 <th className="vendor-table__col-address">Address</th>
-                <th>Address</th>
                 <th>Updated By</th>
                 <th>Updated On</th>
                 <th>Actions</th>
@@ -367,7 +366,7 @@ function VendorsListPage() {
                   <BsExclamationTriangleFill className="vendor-delete-modal__icon--warning" aria-hidden="true" />
                 )}
                 <h3 className="vendor-delete-modal__title">
-                  {deleteModal.downstreamLinks.length > 0 ? "Cannot Delete Vendor" : "Confirm Delete Vendor"}
+                  {deleteModal.downstreamLinks.length > 0 ? "Cannot Delete Supplier" : "Confirm Delete Supplier"}
                 </h3>
               </div>
               <button
@@ -398,14 +397,14 @@ function VendorsListPage() {
                       <div className="vendor-delete-modal__banner vendor-delete-modal__banner--blocked">
                         <strong>Deletion Blocked by System</strong>
                         <p>
-                          This vendor is linked to {deleteModal.downstreamLinks.length} downstream record(s).
-                          Vendors referenced by stock purchases or placed orders cannot be deleted.
+                          This supplier is linked to {deleteModal.downstreamLinks.length} downstream record(s).
+                          Suppliers referenced by stock purchases or placed orders cannot be deleted.
                         </p>
                       </div>
 
                       <div className="vendor-delete-modal__vendor-info">
                         <div>
-                          <span className="vendor-delete-modal__info-label">Vendor:</span>{" "}
+                          <span className="vendor-delete-modal__info-label">Supplier:</span>{" "}
                           <span className="vendor-delete-modal__info-val">{deleteModal.vendor.vendor_name}</span>
                         </div>
                         <div>
@@ -447,7 +446,7 @@ function VendorsListPage() {
                     <>
                       <div className="vendor-delete-modal__banner vendor-delete-modal__banner--safe">
                         <p className="vendor-delete-modal__message">
-                          Are you sure you want to delete vendor <strong>{deleteModal.vendor.vendor_name}</strong>?
+                          Are you sure you want to delete supplier <strong>{deleteModal.vendor.vendor_name}</strong>?
                         </p>
                       </div>
 
@@ -471,7 +470,7 @@ function VendorsListPage() {
                       </div>
 
                       <p style={{ margin: 0, fontSize: "0.82rem", color: "#64748b" }}>
-                        This vendor has no linked downstream transactions. This action cannot be undone.
+                        This supplier has no linked downstream transactions. This action cannot be undone.
                       </p>
                     </>
                   )}
