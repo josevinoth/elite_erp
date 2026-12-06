@@ -3,25 +3,25 @@ from django.db import models
 
 from ..utils import normalize_text
 from .cut_optimiser import UOM
-from .item_code_name import ItemCodeName
 from .item_category import ItemCategory
 from .item_type_mod import ItemType_info
 
 
 class LabFurnitureItem(models.Model):
-    PROCUREMENT_CLASSIFICATION_CHOICES = ItemCodeName.PROCUREMENT_CLASSIFICATION_CHOICES
-    BUSINESS_CRITICALITY_CHOICES = ItemCodeName.BUSINESS_CRITICALITY_CHOICES
+    PROCUREMENT_CLASSIFICATION_CHOICES = [
+        ("OMAN", "OMAN"),
+        ("UAE", "UAE"),
+        ("IMP", "IMP"),
+    ]
+    BUSINESS_CRITICALITY_CHOICES = [
+        ("VIP", "VIP"),
+        ("CRITICAL", "CRITICAL"),
+        ("NON CRITICAL", "NON CRITICAL"),
+        ("UNDESIRED", "UNDESIRED"),
+    ]
 
-    item_code_ref = models.ForeignKey(
-        ItemCodeName,
-        on_delete=models.PROTECT,
-        related_name="item_master_code_rows",
-    )
-    item_name_ref = models.ForeignKey(
-        ItemCodeName,
-        on_delete=models.PROTECT,
-        related_name="item_master_name_rows",
-    )
+    item_code = models.CharField(max_length=20, unique=True)
+    item_name = models.CharField(max_length=255, unique=True)
     item_category = models.ForeignKey(
         ItemCategory,
         on_delete=models.PROTECT,
@@ -41,6 +41,8 @@ class LabFurnitureItem(models.Model):
         default="",
         choices=BUSINESS_CRITICALITY_CHOICES,
     )
+    selected_lce_estimate_id = models.IntegerField(null=True, blank=True)
+    active_lce_cost = models.DecimalField(max_digits=14, decimal_places=3, null=True, blank=True)
     length = models.DecimalField(max_digits=12, decimal_places=1, default=0)
     width = models.DecimalField(max_digits=12, decimal_places=1, default=0)
     height = models.DecimalField(max_digits=12, decimal_places=1, default=0)
@@ -64,44 +66,19 @@ class LabFurnitureItem(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
-        ordering = ["item_category__name", "item_name_ref__item_name"]
-        unique_together = [("item_name_ref", "item_category")]
+        ordering = ["item_category__name", "item_name"]
+        unique_together = [("item_name", "item_category")]
 
     def __str__(self):
         return f"{self.item_code} - {self.item_name}"
 
-    @property
-    def item_code(self):
-        lookup = getattr(self, "item_code_ref", None)
-        return normalize_text(getattr(lookup, "item_code", "")).upper()
-
-    @property
-    def item_name(self):
-        lookup = getattr(self, "item_name_ref", None)
-        return normalize_text(getattr(lookup, "item_name", ""))
-
     def save(self, *args, **kwargs):
-        lookup = getattr(self, "item_code_ref", None) or getattr(self, "item_name_ref", None)
-        if lookup:
-            self.item_code_ref = lookup
-            self.item_name_ref = lookup
-            if self.procurement_classification:
-                self.procurement_classification = normalize_text(self.procurement_classification).upper()
-            if self.business_criticality:
-                self.business_criticality = normalize_text(self.business_criticality).upper()
-            
-            # Synchronize with lookup
-            if not self.procurement_classification and lookup.procurement_classification:
-                self.procurement_classification = lookup.procurement_classification
-            elif self.procurement_classification and self.procurement_classification != lookup.procurement_classification:
-                lookup.procurement_classification = self.procurement_classification
-                lookup.save(update_fields=["procurement_classification"])
-
-            if not self.business_criticality and lookup.business_criticality:
-                self.business_criticality = lookup.business_criticality
-            elif self.business_criticality and self.business_criticality != lookup.business_criticality:
-                lookup.business_criticality = self.business_criticality
-                lookup.save(update_fields=["business_criticality"])
+        self.item_code = normalize_text(self.item_code).upper()
+        self.item_name = normalize_text(self.item_name)
+        if self.procurement_classification:
+            self.procurement_classification = normalize_text(self.procurement_classification).upper()
+        if self.business_criticality:
+            self.business_criticality = normalize_text(self.business_criticality).upper()
 
         self.volume = (self.length or 0) * (self.width or 0) * (self.height or 0)
         self.physical_plus_ordered_qty = (self.physical_qty or 0) + (self.ordered_qty or 0)

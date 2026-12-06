@@ -5,9 +5,7 @@ import { getAuditHistory } from "../services/crudApi";
 export function inferHistoryModelName(title = "") {
   const t = String(title || "").trim().toLowerCase();
   if (t.includes("item master") || t.includes("lab furniture")) return "LabFurnitureItem";
-  if (t.includes("item code")) return "ItemCodeName";
   if (t.includes("item category")) return "ItemCategory";
-  if (t.includes("item costing")) return "ItemCostingInfo";
   if (t.includes("project costing")) return "ProjectCostingSummaryInfo";
   if (t.includes("quotation")) return "ProjectQuotationSummaryInfo";
   if (t.includes("project")) return "Project";
@@ -61,6 +59,7 @@ function HistoryModal({ open, modelName, objectId, recordLabel = "", onClose }) 
       title={`Change History${recordLabel ? ` — ${recordLabel}` : ""}`}
       type="info"
       maxWidth="880px"
+      confirmLabel=""
       cancelLabel="Close"
       onCancel={onClose}
     >

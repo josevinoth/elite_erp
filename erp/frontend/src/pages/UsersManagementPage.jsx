@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useState } from "react";
 import CrudPage from "../components/CrudPage";
 import { deleteUser, listUsers, updateUserRole } from "../services/authApi";
+import { getSessionUser } from "../services/sessionUser";
 
 const COLUMNS = [
   { key: "username", label: "User Name" },
@@ -15,6 +16,11 @@ function toOptions(arr) {
 }
 
 function UsersManagementPage() {
+  const currentUser = getSessionUser();
+  const isSuperAdmin =
+    Boolean(currentUser?.is_superuser) ||
+    String(currentUser?.role || "").trim().toLowerCase() === "super admin";
+
   const [roleOptions, setRoleOptions] = useState([]);
   const [statusOptions, setStatusOptions] = useState([]);
   const [teamOptions, setTeamOptions] = useState([]);
@@ -68,7 +74,15 @@ function UsersManagementPage() {
       fetchFn={fetchFn}
       createFn={createFn}
       updateFn={updateFn}
-      deleteFn={deleteUser}
+      deleteFn={isSuperAdmin ? deleteUser : null}
+      showDeleteButton={isSuperAdmin}
+      deleteConfirmFn={(row) => ({
+        title: "Confirm Delete User",
+        type: "danger",
+        message: `Are you sure you want to permanently delete user "${row.username}"? Records linked to this user may lose references. Consider setting Status to "Inactive" instead.`,
+        confirmLabel: "Delete User",
+        cancelLabel: "Cancel",
+      })}
       showAddButton={false}
       stickyHeader
       tableMaxHeight="calc(100vh - 180px)"

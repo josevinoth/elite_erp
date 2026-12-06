@@ -1,12 +1,14 @@
 export const THEME_STORAGE_KEY = "elite_erp_theme";
 
 export const APP_THEMES = [
+  { id: "black", name: "Obsidian Black", swatch: "#111827" },
   { id: "indigo", name: "Classic Indigo", swatch: "#556ee6" },
   { id: "emerald", name: "Emerald Slate", swatch: "#0f766e" },
   { id: "ocean", name: "Ocean Blue", swatch: "#0284c7" },
   { id: "plum", name: "Royal Plum", swatch: "#7c3aed" },
   { id: "amber", name: "Warm Amber", swatch: "#d97706" },
   { id: "crimson", name: "Crimson Graphite", swatch: "#dc2626" },
+  { id: "grey", name: "Steel Grey", swatch: "#4b5563" },
 ];
 
 export function getSavedTheme() {

@@ -159,7 +159,7 @@
   align-items: center;
   justify-content: space-between;
   padding: 0.85rem 1.25rem;
-  background: linear-gradient(135deg, #2a3042 0%, #36405a 100%);
+  background: var(--topbar-bg);
   color: #ffffff;
   transition: background 0.15s ease;
 }

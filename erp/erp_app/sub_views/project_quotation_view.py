@@ -26,8 +26,6 @@ class ProjectQuotationSummaryView:
 
     @staticmethod
     def _item_validation_state(item):
-        requested_qty = Decimal(str(getattr(item, "requested_qty", 0) or 0))
-        purchase_qty = Decimal(str(getattr(item, "purchase_qty", 0) or 0))
         cost_type_name = str(getattr(getattr(item, "cost_type", None), "name", "") or "").strip().upper()
         item_code = str(getattr(getattr(item, "item_code", None), "item_code", "") or "").strip()
 
@@ -35,18 +33,17 @@ class ProjectQuotationSummaryView:
             return {"status": "success", "message": "Quotation item validated successfully."}
         if not getattr(item, "item_code_id", None):
             return {"status": "error", "message": "Invalid item code for quotation item."}
-        if purchase_qty <= 0:
+
+        from ..utils.project_quotation_costs import resolve_lce_cost_for_item
+
+        lce_cost = resolve_lce_cost_for_item(item_code)
+        if lce_cost <= Decimal("0"):
             return {
                 "status": "warning",
                 "message": (
-                    f"Missing purchase data for item code {item_code or 'selected item'}. "
-                    "You can still save in quotation stage."
+                    f"No LCE found for item code {item_code or 'selected item'}. "
+                    "Please link an LCE in Item Master."
                 ),
-            }
-        if requested_qty > purchase_qty:
-            return {
-                "status": "warning",
-                "message": f"Requested Qty is greater than Purchase Qty for item code {item_code}.",
             }
         return {
             "status": "success",

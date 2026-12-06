@@ -44,7 +44,7 @@ class ProjectTemplateItem(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
-        ordering = ["template", "item_code__item_code_ref__item_code"]
+        ordering = ["template", "item_code__item_code"]
         unique_together = [("template", "item_code")]
         verbose_name = "Project Template Item"
         verbose_name_plural = "Project Template Items"

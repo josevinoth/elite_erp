@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { BsPencilSquare, BsPlusCircleFill, BsXCircleFill } from "react-icons/bs";
+import Select from "react-select";
 import { CardBody, CardHeader } from "../components/Card";
 import ConfirmPopupModal from "../components/ConfirmPopupModal";
 
@@ -8,7 +9,7 @@ const toNumber = (value) => {
   return Number.isFinite(numeric) ? numeric : 0;
 };
 
-const toMoney = (value, decimals = 3) => (
+const toMoney = (value, decimals = 2) => (
   (Math.round((toNumber(value) + Number.EPSILON) * (10 ** decimals)) / (10 ** decimals)).toFixed(decimals)
 );
 
@@ -183,8 +184,8 @@ function QuotationItemModal({
             const reqQty = toNumber(prev.requested_qty) || 1;
             return {
               ...prev,
-              lce_cost: String(lceCost),
-              total_cost: toMoney(reqQty * lceCost),
+              lce_cost: toMoney(lceCost, 2),
+              total_cost: toMoney(reqQty * lceCost, 2),
             };
           });
         }
@@ -405,26 +406,46 @@ function QuotationItemModal({
                 </div>
               </div>
 
-              {/* Combined Item Code Dropdown (only for MATERIAL) */}
+              {/* Combined Item Code Searchable Dropdown (only for MATERIAL) */}
               {isMaterial ? (
                 <div className="modal-field-row">
                   <label className="modal-field-row__label">
                     Item Code <span style={{ color: "#ef4444" }}>*</span>
                   </label>
                   <div className="modal-field-row__control">
-                    <select
-                      className="form-control auth-input"
-                      value={form.item_code_id}
-                      onChange={(e) => handleItemSelect(e.target.value)}
-                      required
-                    >
-                      <option value="">Select Item (Item Code - Name - Category)</option>
-                      {combinedItemOptions.map((item) => (
-                        <option key={`opt-item-${item.id}`} value={item.id}>
-                          {item.label}
-                        </option>
-                      ))}
-                    </select>
+                    <Select
+                      isSearchable
+                      isClearable
+                      placeholder="Search & select item (Code - Name - Category)..."
+                      options={combinedItemOptions.map((item) => ({
+                        value: String(item.id),
+                        label: item.label,
+                      }))}
+                      value={
+                        form.item_code_id
+                          ? combinedItemOptions
+                              .map((item) => ({ value: String(item.id), label: item.label }))
+                              .find((opt) => opt.value === String(form.item_code_id)) || null
+                          : null
+                      }
+                      onChange={(selected) => handleItemSelect(selected ? selected.value : "")}
+                      menuPortalTarget={typeof document !== "undefined" ? document.body : null}
+                      styles={{
+                        menuPortal: (base) => ({ ...base, zIndex: 3500 }),
+                        control: (base) => ({
+                          ...base,
+                          minHeight: "38px",
+                          fontSize: "0.9rem",
+                          borderColor: "var(--border, #cbd5e1)",
+                        }),
+                        menu: (base) => ({ ...base, fontSize: "0.88rem" }),
+                        option: (base, state) => ({
+                          ...base,
+                          color: state.isSelected ? "#ffffff" : "#1e293b",
+                        }),
+                        singleValue: (base) => ({ ...base, color: "#1e293b" }),
+                      }}
+                    />
                     {loadingCost ? (
                       <small style={{ color: "#64748b", fontSize: "0.78rem", marginTop: "0.2rem", display: "block" }}>
                         Verifying item...
