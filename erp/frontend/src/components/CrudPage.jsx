@@ -607,6 +607,26 @@ function CrudPage({
     }
   };
 
+  const handleEditOption = async (field, resolvedOptions) => {
+    if (!field.onEditOption) return;
+    const currentValue = String(formValues[field.key] ?? "").trim();
+    if (!currentValue) return;
+    const matched = (resolvedOptions || []).find((opt) => String(opt.value) === currentValue);
+    const currentLabel = matched?.label || currentValue;
+    const raw = window.prompt(`Edit ${field.label}`, currentLabel);
+    const nextLabel = raw ? raw.trim() : "";
+    if (!nextLabel || nextLabel === currentLabel) return;
+    try {
+      setError("");
+      const updatedValue = await field.onEditOption(currentValue, nextLabel);
+      if (updatedValue !== undefined && updatedValue !== null) {
+        setFormValues((prev) => ({ ...prev, [field.key]: String(updatedValue) }));
+      }
+    } catch (err) {
+      setError(err.message || `Unable to edit value for ${field.label}.`);
+    }
+  };
+
   const promptDelete = async (id) => {
     const row = rows.find((r) => r[rowKey] === id);
     if (!row) return;
@@ -1342,6 +1362,16 @@ function CrudPage({
                           onClick={() => handleAppendOption(field)}
                         >
                           + Add
+                        </button>
+                      ) : null}
+
+                      {field.onEditOption && formValues[field.key] ? (
+                        <button
+                          type="button"
+                          className="modal-add-option"
+                          onClick={() => handleEditOption(field, resolvedOptions)}
+                        >
+                          Edit
                         </button>
                       ) : null}
                     </div>

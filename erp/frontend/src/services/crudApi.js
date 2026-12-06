@@ -502,6 +502,17 @@ export async function saveQuotationSummary(id, payload) {
   return parseJson(res);
 }
 
+export async function initiateQuotationItemRetrieval(quotationId) {
+  const headers = await csrfHeaders();
+  const res = await fetch(`/api/quotations/${quotationId}/initiate-retrieval/`, {
+    method: "POST",
+    credentials: "include",
+    headers,
+    body: JSON.stringify({}),
+  });
+  return parseJson(res);
+}
+
 export async function deleteQuotationSummary(id) {
   const headers = await csrfHeaders();
   delete headers["Content-Type"];

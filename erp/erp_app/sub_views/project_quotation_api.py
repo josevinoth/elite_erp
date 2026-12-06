@@ -3,7 +3,7 @@ from decimal import Decimal
 from io import BytesIO
 
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db import IntegrityError
+from django.db import IntegrityError, transaction
 from django.http import HttpResponse, JsonResponse
 from django.views.decorators.csrf import csrf_protect
 from rest_framework import status
@@ -370,6 +370,100 @@ def quotations_list_api_view(request):
     project_id = request.GET.get("project_id")
     payload = ProjectQuotationSummaryView(request).list_payload(project_id=project_id)
     return Response(payload, status=status.HTTP_200_OK)
+
+
+@api_view(["POST"])
+@csrf_protect
+def initiate_quotation_item_retrieval_api_view(request, pk):
+    not_allowed = _ensure_authenticated(request)
+    if not_allowed:
+        return not_allowed
+
+    summary = ProjectQuotationSummaryInfo.objects.select_related("project", "status").filter(pk=pk).first()
+    if not summary:
+        return Response({"status": "error", "message": "Quotation not found."}, status=status.HTTP_404_NOT_FOUND)
+
+    current_status = _summary_status_name(summary)
+    if current_status != ProjectQuotationSummaryInfo.STATUS_COMPLETED:
+        return Response(
+            {
+                "status": "error",
+                "message": "Only a Completed (customer-approved) quotation can initiate item retrieval.",
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    if not summary.quotation_items.exists():
+        return Response(
+            {
+                "status": "error",
+                "message": "No quotation items found to initiate item retrieval.",
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    newer_completed = (
+        ProjectQuotationSummaryInfo.objects.filter(
+            project=summary.project,
+            status__status_name__iexact=ProjectQuotationSummaryInfo.STATUS_COMPLETED,
+            revision_number__gt=summary.revision_number,
+        )
+        .order_by("-revision_number", "-id")
+        .first()
+    )
+    if newer_completed:
+        return Response(
+            {
+                "status": "error",
+                "message": (
+                    f"A newer Completed quotation revision ({newer_completed.quotation_number} R{newer_completed.revision_number}) "
+                    "exists for this project. Please use the latest approved revision."
+                ),
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    from ..sub_models import ProjectCostingSummaryInfo
+    from ..sub_models.project_costing_items_mod import ProjectCostingItemInfo
+    from ..sub_models.retrieval_status_mod import RetrievalStatusInfo
+    from .project_costing_view import ProjectCostingSummaryView
+
+    existing_costing = ProjectCostingSummaryInfo.objects.filter(quotation_number=summary).first()
+    if existing_costing:
+        ProjectCostingSummaryView.ensure_retrieval_statuses_seeded()
+        requested_status = RetrievalStatusInfo.objects.filter(
+            status_name__iexact=RetrievalStatusInfo.STATUS_ITEM_REQUESTED
+        ).first()
+        no_action_items = ProjectCostingItemInfo.objects.filter(
+            costing_id=existing_costing,
+            retrieval_status__status_name__iexact=RetrievalStatusInfo.STATUS_NO_ACTION,
+        )
+        updated_count = no_action_items.update(retrieval_status=requested_status)
+        if not updated_count:
+            return Response(
+                {
+                    "status": "error",
+                    "message": "Item retrieval has already been initiated for all items in this quotation.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        costing = existing_costing
+        msg = f"Re-initiated item retrieval for {updated_count} item(s). Status set to Item Requested."
+    else:
+        costing = ProjectCostingSummaryView(request).clone_from_quotation(summary)
+        msg = "Item retrieval initiated successfully. Items moved to Item Requested."
+
+    payload = ProjectQuotationSummaryView(request).detail_payload(summary)
+    return Response(
+        {
+            **payload,
+            "success": True,
+            "status": "success",
+            "costing_id": costing.id,
+            "message": msg,
+        },
+        status=status.HTTP_201_CREATED,
+    )
 
 
 @api_view(["GET", "PATCH", "DELETE"])
