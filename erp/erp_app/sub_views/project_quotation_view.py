@@ -3,6 +3,8 @@ from decimal import Decimal
 from ..project_quotation_items_serializer import ProjectQuotationItemSerializer
 from ..project_quotation_summary_serializer import ProjectQuotationSummarySerializer
 from ..sub_models.CostType_mod import CostTypeInfo
+from ..sub_models.project_costing_items_mod import ProjectCostingItemInfo
+from ..sub_models.project_costing_summary_mod import ProjectCostingSummaryInfo
 from ..sub_models.project_quotation_items_mod import ProjectQuotationItemInfo
 from ..sub_models.project_quotation_summary_mod import ProjectQuotationSummaryInfo
 
@@ -26,8 +28,6 @@ class ProjectQuotationSummaryView:
 
     @staticmethod
     def _item_validation_state(item):
-        requested_qty = Decimal(str(getattr(item, "requested_qty", 0) or 0))
-        purchase_qty = Decimal(str(getattr(item, "purchase_qty", 0) or 0))
         cost_type_name = str(getattr(getattr(item, "cost_type", None), "name", "") or "").strip().upper()
         item_code = str(getattr(getattr(item, "item_code", None), "item_code", "") or "").strip()
 
@@ -35,18 +35,17 @@ class ProjectQuotationSummaryView:
             return {"status": "success", "message": "Quotation item validated successfully."}
         if not getattr(item, "item_code_id", None):
             return {"status": "error", "message": "Invalid item code for quotation item."}
-        if purchase_qty <= 0:
+
+        from ..utils.project_quotation_costs import resolve_lce_cost_for_item
+
+        lce_cost = resolve_lce_cost_for_item(item_code)
+        if lce_cost <= Decimal("0"):
             return {
                 "status": "warning",
                 "message": (
-                    f"Missing purchase data for item code {item_code or 'selected item'}. "
-                    "You can still save in quotation stage."
+                    f"No LCE found for item code {item_code or 'selected item'}. "
+                    "Please link an LCE in Item Master."
                 ),
-            }
-        if requested_qty > purchase_qty:
-            return {
-                "status": "warning",
-                "message": f"Requested Qty is greater than Purchase Qty for item code {item_code}.",
             }
         return {
             "status": "success",
@@ -88,8 +87,26 @@ class ProjectQuotationSummaryView:
         elif getattr(summary.project, "project_owner", None):
             updated_by_name = getattr(summary.project.project_owner, "username", str(summary.project.project_owner))
 
+        costing = ProjectCostingSummaryInfo.objects.filter(quotation_number=summary).first()
+        retrieval_initiated = bool(costing)
+        has_no_action_items = False
+        if costing:
+            has_no_action_items = ProjectCostingItemInfo.objects.filter(
+                costing_id=costing,
+                retrieval_status__status_name__iexact="No Action",
+            ).exists()
+        has_newer_completed_revision = ProjectQuotationSummaryInfo.objects.filter(
+            project=summary.project,
+            status__status_name__iexact=ProjectQuotationSummaryInfo.STATUS_COMPLETED,
+            revision_number__gt=summary.revision_number,
+        ).exists()
+
         return {
             **ProjectQuotationSummarySerializer(summary, context=self.get_serializer_context()).data,
+            "costing_id": costing.id if costing else None,
+            "retrieval_initiated": retrieval_initiated,
+            "has_no_action_items": has_no_action_items,
+            "has_newer_completed_revision": has_newer_completed_revision,
             "total_quotation_cost": str(summary.total_cost_to_elite or 0),
             "project_code": getattr(summary.project, "project_id", ""),
             "updated_by": updated_by_name or "—",
@@ -138,6 +155,58 @@ class ProjectQuotationSummaryView:
             "message": "Quotation summaries loaded successfully.",
         }
 
+    def _attach_costing_retrieval_fields(self, summary, serialized_items):
+        """Attach retrieval status and costing item metadata from the linked ProjectCostingSummaryInfo."""
+        costing = ProjectCostingSummaryInfo.objects.filter(quotation_number=summary).first()
+        if costing:
+            costing_items = list(
+                ProjectCostingItemInfo.objects.filter(costing_id=costing)
+                .select_related("retrieval_status")
+                .order_by("id")
+            )
+            used_ids = set()
+            for q_row in serialized_items:
+                matched = None
+                for c_row in costing_items:
+                    if c_row.id in used_ids:
+                        continue
+                    if (
+                        str(c_row.item_code_id or "") == str(q_row.get("item_code_id") or "")
+                        and str(c_row.room_name_id or "") == str(q_row.get("room_name_id") or "")
+                    ):
+                        matched = c_row
+                        break
+                if not matched:
+                    for c_row in costing_items:
+                        if c_row.id in used_ids:
+                            continue
+                        if str(c_row.item_code_id or "") == str(q_row.get("item_code_id") or ""):
+                            matched = c_row
+                            break
+                if matched:
+                    used_ids.add(matched.id)
+                    q_row["costing_id"] = costing.id
+                    q_row["costing_item_id"] = matched.id
+                    q_row["retrieval_status"] = (
+                        matched.retrieval_status.status_name if matched.retrieval_status else "No Action"
+                    )
+                    q_row["rejection_comment"] = matched.rejection_comment or ""
+                    q_row["accepted_qty"] = str(matched.accepted_qty or 0)
+                else:
+                    q_row["costing_id"] = costing.id
+                    q_row["costing_item_id"] = None
+                    q_row["retrieval_status"] = "No Action"
+                    q_row["rejection_comment"] = ""
+                    q_row["accepted_qty"] = "0"
+        else:
+            for q_row in serialized_items:
+                q_row["costing_id"] = None
+                q_row["costing_item_id"] = None
+                q_row["retrieval_status"] = "No Action"
+                q_row["rejection_comment"] = ""
+                q_row["accepted_qty"] = "0"
+        return serialized_items
+
     def detail_payload(self, summary):
         items = list(
             ProjectQuotationItemInfo.objects.filter(quotation_number=summary)
@@ -145,10 +214,15 @@ class ProjectQuotationSummaryView:
             .defer("item_type")
             .order_by("id")
         )
+        serialized_items = self._attach_costing_retrieval_fields(
+            summary,
+            ProjectQuotationItemSerializer(items, many=True, context=self.get_serializer_context()).data,
+        )
+
         validation = self._validation_payload(items, "Quotation summary validated successfully.")
         return {
             "quotation": self._serialize_summary(summary, items=items),
-            "items": ProjectQuotationItemSerializer(items, many=True, context=self.get_serializer_context()).data,
+            "items": serialized_items,
             "bom_hierarchy": ProjectQuotationItemSerializer.build_nested_hierarchy(
                 items,
                 context=self.get_serializer_context(),
@@ -179,12 +253,16 @@ class ProjectQuotationItemView:
             items,
             "Quotation items validated successfully.",
         )
+        serialized_items = ProjectQuotationSummaryView(request=self.request)._attach_costing_retrieval_fields(
+            summary,
+            ProjectQuotationItemSerializer(items, many=True, context=self.get_serializer_context()).data,
+        )
         return {
             "quotation_number": summary.quotation_number,
             "project_id": summary.project_id,
             "project_name": summary.project_name,
             "total_quotation_cost": str(total_cost),
-            "items": ProjectQuotationItemSerializer(items, many=True, context=self.get_serializer_context()).data,
+            "items": serialized_items,
             "bom_hierarchy": ProjectQuotationItemSerializer.build_nested_hierarchy(items, context=self.get_serializer_context()),
             "status": validation["status"],
             "message": validation["message"],

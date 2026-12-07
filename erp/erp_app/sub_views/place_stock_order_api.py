@@ -87,7 +87,7 @@ def sync_all_master_item_ordered_qty():
         PlaceStockOrderItem.objects.filter(
             order__status__in=["Order Placed", "Order Partially Received"]
         )
-        .select_related("order", "item_code_ref", "item_code_ref__item_code_ref")
+        .select_related("order", "item_code_ref")
     )
 
     received_by_po_item = dict(
@@ -104,16 +104,16 @@ def sync_all_master_item_ordered_qty():
         if bal <= 0:
             continue
         code = (p.item_code or "").strip().upper()
-        if not code and p.item_code_ref and getattr(p.item_code_ref, "item_code_ref", None):
-            code = p.item_code_ref.item_code_ref.item_code.strip().upper()
+        if not code and p.item_code_ref:
+            code = (p.item_code_ref.item_code or "").strip().upper()
         if code:
             ordered_by_code[code] += bal
 
-    all_masters = LabFurnitureItem.objects.select_related("item_code_ref")
+    all_masters = LabFurnitureItem.objects.all()
     for m in all_masters:
-        if not m.item_code_ref:
+        if not m.item_code:
             continue
-        code = m.item_code_ref.item_code.strip().upper()
+        code = m.item_code.strip().upper()
         new_ord = ordered_by_code.get(code, Decimal("0"))
         phys = Decimal(str(m.physical_qty or 0))
         tot_req = Decimal(str(m.total_reqd or 0))
@@ -273,13 +273,13 @@ def place_stock_order_vendors_api_view(request):
     vendors = Vendor.objects.order_by("name")
 
     master_items = (
-        LabFurnitureItem.objects.select_related("item_code_ref", "item_name_ref", "item_category")
-        .order_by("item_code_ref__item_code")
+        LabFurnitureItem.objects.select_related("item_category")
+        .order_by("item_code")
     )
     serialized_items = []
     for it in master_items:
-        code = it.item_code_ref.item_code if it.item_code_ref else ""
-        name = it.item_name_ref.item_name if it.item_name_ref else (it.item_name or "")
+        code = it.item_code or ""
+        name = it.item_name or ""
         cat = it.item_category.name if it.item_category else ""
         combined = f"{code} _ {cat} _ {name}".strip(" _")
         serialized_items.append({
@@ -351,13 +351,13 @@ def create_place_stock_order_api_view(request):
             if ref_id:
                 item_ref = LabFurnitureItem.objects.filter(pk=ref_id).first()
             elif code:
-                item_ref = LabFurnitureItem.objects.filter(item_code_ref__item_code__iexact=code).first()
+                item_ref = LabFurnitureItem.objects.filter(item_code__iexact=code).first()
 
             if item_ref:
-                if not code and item_ref.item_code_ref:
-                    code = item_ref.item_code_ref.item_code
-                if not name and item_ref.item_name_ref:
-                    name = item_ref.item_name_ref.item_name
+                if not code and item_ref.item_code:
+                    code = item_ref.item_code
+                if not name and item_ref.item_name:
+                    name = item_ref.item_name
                 if not cat and item_ref.item_category:
                     cat = item_ref.item_category.name
                 if not combined:

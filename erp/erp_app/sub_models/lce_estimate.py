@@ -94,7 +94,7 @@ class LCEEstimate(models.Model):
         from .stock_purchase import StockPurchaseItem
         rows = StockPurchaseItem.objects.filter(
             models.Q(item_code=self.item_code) |
-            models.Q(item_code__item_code_ref__item_code__iexact=self.item_code.item_code)
+            models.Q(item_code__item_code__iexact=self.item_code.item_code)
         )
         costs = []
         for r in rows:
@@ -155,6 +155,14 @@ class LCEEstimateItem(models.Model):
         on_delete=models.PROTECT,
         related_name="lce_item_rows",
     )
+    vendor = models.ForeignKey(
+        "erp_app.Vendor",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="lce_items",
+    )
+    reference = models.CharField(max_length=200, blank=True, default="")
     item_category = models.CharField(max_length=200, blank=True)
     item_name = models.CharField(max_length=200, blank=True)
     min_cost = models.DecimalField(max_digits=14, decimal_places=2, default=0)
@@ -179,7 +187,7 @@ class LCEEstimateItem(models.Model):
         from .stock_purchase import StockPurchaseItem
         rows = StockPurchaseItem.objects.filter(
             models.Q(item_code=self.item_code) |
-            models.Q(item_code__item_code_ref__item_code__iexact=self.item_code.item_code)
+            models.Q(item_code__item_code__iexact=self.item_code.item_code)
         )
         costs = []
         for r in rows:

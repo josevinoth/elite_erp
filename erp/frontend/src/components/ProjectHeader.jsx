@@ -1,6 +1,9 @@
-import {Link, useNavigate} from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { BsCheckLg, BsPalette } from "react-icons/bs";
 import eliteLogo from "../assets/logos/elite_logo.png";
-import {BellIcon, HomeIcon, LogoutIcon, MessageIcon} from "./AppIcons";
+import { APP_THEMES } from "../config/themes";
+import { BellIcon, HomeIcon, LogoutIcon, MessageIcon } from "./AppIcons";
 
 function ProjectHeader({
                            title = "EliteOne",
@@ -11,8 +14,32 @@ function ProjectHeader({
                            taskAlerts = {count: 0, items: []},
                            messageAlerts = {count: 0, items: []},
                            layoutDrawingAlerts = {count: 0, items: []},
+                           activeTheme = "indigo",
+                           onThemeChange,
                        }) {
     const navigate = useNavigate();
+    const [themeMenuOpen, setThemeMenuOpen] = useState(false);
+    const themePickerRef = useRef(null);
+
+    useEffect(() => {
+        if (!themeMenuOpen) return undefined;
+        const handleOutsideClick = (event) => {
+            if (themePickerRef.current && !themePickerRef.current.contains(event.target)) {
+                setThemeMenuOpen(false);
+            }
+        };
+        const handleEscape = (event) => {
+            if (event.key === "Escape") setThemeMenuOpen(false);
+        };
+        document.addEventListener("mousedown", handleOutsideClick);
+        document.addEventListener("keydown", handleEscape);
+        return () => {
+            document.removeEventListener("mousedown", handleOutsideClick);
+            document.removeEventListener("keydown", handleEscape);
+        };
+    }, [themeMenuOpen]);
+
+    const currentThemeObj = APP_THEMES.find((t) => t.id === activeTheme) || APP_THEMES[0];
 
     const openTaskAlertList = () => {
         navigate("/task?alert=tasks");
@@ -42,6 +69,55 @@ function ProjectHeader({
             </strong>
 
             <div className="project-header__right">
+                <div className="theme-picker" ref={themePickerRef}>
+                    <button
+                        type="button"
+                        className="theme-picker__btn"
+                        onClick={() => setThemeMenuOpen((prev) => !prev)}
+                        title={`Theme: ${currentThemeObj.name}`}
+                        aria-haspopup="menu"
+                        aria-expanded={themeMenuOpen}
+                    >
+                        <BsPalette aria-hidden="true" />
+                        <span
+                            className="theme-picker__dot"
+                            style={{ backgroundColor: currentThemeObj.swatch }}
+                            aria-hidden="true"
+                        />
+                        <span>Theme</span>
+                    </button>
+                    {themeMenuOpen ? (
+                        <div className="theme-picker__menu" role="menu" aria-label="Choose application theme">
+                            {APP_THEMES.map((theme) => {
+                                const isActive = theme.id === activeTheme;
+                                return (
+                                    <button
+                                        key={theme.id}
+                                        type="button"
+                                        role="menuitemradio"
+                                        aria-checked={isActive}
+                                        className={`theme-picker__option${isActive ? " theme-picker__option--active" : ""}`}
+                                        onClick={() => {
+                                            if (onThemeChange) onThemeChange(theme.id);
+                                            setThemeMenuOpen(false);
+                                        }}
+                                    >
+                                        <span className="theme-picker__option-left">
+                                            <span
+                                                className="theme-picker__swatch"
+                                                style={{ backgroundColor: theme.swatch }}
+                                                aria-hidden="true"
+                                            />
+                                            <span>{theme.name}</span>
+                                        </span>
+                                        {isActive ? <BsCheckLg aria-hidden="true" /> : null}
+                                    </button>
+                                );
+                            })}
+                        </div>
+                    ) : null}
+                </div>
+
                 <div className="project-header__alerts">
                     <button
                         type="button"

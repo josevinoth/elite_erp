@@ -171,7 +171,7 @@ function VendorFormPage() {
           <div className="vendor-card__head">
             <h2 className="vendor-card__title">
               <BsPlusCircleFill className="vendor-card__title-icon" aria-hidden="true" />
-              Add/Edit Vendors
+              Add/Edit Suppliers
             </h2>
             {isEditMode ? (
               <div style={{ display: "inline-flex", alignItems: "center", gap: "0.5rem" }}>
@@ -180,7 +180,7 @@ function VendorFormPage() {
                   className="users-action users-action--history"
                   style={{ width: "auto", padding: "0 0.65rem", gap: "0.35rem", fontSize: "0.8rem", fontWeight: 600 }}
                   onClick={() => setHistoryOpen(true)}
-                  title="View Vendor Change History"
+                  title="View Supplier Change History"
                 >
                   <BsClockHistory aria-hidden="true" />
                   <span>History</span>
@@ -195,14 +195,14 @@ function VendorFormPage() {
           <div className="vendor-card__body">
             {loading ? <PageLoader label="Loading..." /> : null}
             {duplicateNameExists ? (
-              <p className="users-status users-status--warning">Vendor name already exists.</p>
+              <p className="users-status users-status--warning">Supplier name already exists.</p>
             ) : null}
 
             {!loading ? (
               <form className="vendor-form" onSubmit={handleSave}>
                 <div className="vendor-form__field-row">
                   <label htmlFor="vendor_name" className="vendor-form__label">
-                    Vendor Name <span className="vendor-form__required">*</span>
+                    Supplier Name <span className="vendor-form__required">*</span>
                   </label>
                   <div className="vendor-form__control">
                     <input
@@ -212,7 +212,7 @@ function VendorFormPage() {
                       value={form.vendor_name}
                       onChange={onChange}
                       required
-                      placeholder="Enter vendor name"
+                      placeholder="Enter supplier name"
                       autoFocus
                     />
                   </div>
@@ -297,8 +297,8 @@ function VendorFormPage() {
                       {saving
                         ? "Saving..."
                         : isEditMode
-                        ? "Update Vendor"
-                        : "Add Vendor"}
+                        ? "Update Supplier"
+                        : "Add Supplier"}
                     </span>
                   </button>
                   <button

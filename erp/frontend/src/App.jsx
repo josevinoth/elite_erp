@@ -4,6 +4,7 @@ import ProjectHeader from "./components/ProjectHeader";
 import Breadcrumbs from "./components/Breadcrumbs";
 import ErrorBoundary from "./components/ErrorBoundary";
 import PageLoader from "./components/PageLoader";
+import {applyAppTheme, getSavedTheme} from "./config/themes";
 import CdcTeamExpencePage from "./pages/CdcTeamExpencePage";
 import CutOptimiserListPage from "./pages/CutOptimiserListPage";
 import CostingPage from "./pages/CostingPage";
@@ -13,9 +14,6 @@ import HomeLayout from "./pages/HomeLayout";
 import LceListPage from "./pages/LceListPage";
 import LCAListPage from "./pages/LCAListPage";
 import LayoutDrawingApprovalPage from "./pages/LayoutDrawingApprovalPage";
-import ItemCostingFormPage from "./pages/ItemCostingFormPage";
-import ItemCostingListPage from "./pages/ItemCostingListPage";
-import ItemCodeNamesPage from "./pages/ItemCodeNamesPage";
 import LoginPage from "./pages/LoginPage";
 import ModulePage from "./pages/ModulePage";
 import PendingApprovalsPage from "./pages/PendingApprovalsPage";
@@ -27,9 +25,7 @@ import ResetPasswordPage from "./pages/ResetPasswordPage";
 import StockItemsPage from "./pages/StockItemsPage";
 import StockManufacturePage from "./pages/StockManufacturePage.jsx";
 import StockMaintenancePage from "./pages/StockMaintenancePage";
-import StockPurchaseAddPage from "./pages/StockPurchaseAddPage.jsx";
 import StockPurchaseItemTracePage from "./pages/StockPurchaseItemTracePage.jsx";
-import StockPurchasePage from "./pages/StockPurchasePage";
 import PlaceStockOrderPage from "./pages/PlaceStockOrderPage";
 import StockRetrievalPage from "./pages/StockRetrievalPage";
 import StockAcceptancePage from "./pages/StockAcceptancePage";
@@ -52,7 +48,12 @@ const ProjectCostingPage = lazy(() => import("./pages/ProjectCostingPage"));
 
 function App() {
     const navigate = useNavigate();
+    const [activeTheme, setActiveTheme] = useState(() => applyAppTheme(getSavedTheme()));
     const [currentUser, setCurrentUser] = useState(() => getSessionUser());
+
+    const handleThemeChange = useCallback((themeId) => {
+        setActiveTheme(applyAppTheme(themeId));
+    }, []);
     const roleName = String(currentUser?.role || "").toLowerCase();
     const teamName = String(currentUser?.team || "").toLowerCase();
     const isAdmin = roleName === "admin" || roleName === "super admin" || roleName === "staff";
@@ -139,6 +140,8 @@ function App() {
                 taskAlerts={taskAlerts}
                 messageAlerts={messageAlerts}
                 layoutDrawingAlerts={layoutDrawingAlerts}
+                activeTheme={activeTheme}
+                onThemeChange={handleThemeChange}
             />
             <Breadcrumbs isAuthenticated={Boolean(currentUser)} />
 
@@ -169,9 +172,6 @@ function App() {
                         <Route path="/projects/add" element={secureRoute(<ProjectsAddPage/>)}/>
                         <Route path="/projects/record/:projectId" element={secureRoute(<ProjectsAddPage/>)}/>
                         <Route path="/projects/layout-drawing-approval" element={secureRoute(<LayoutDrawingApprovalPage/>)}/>
-                        <Route path="/item-costing" element={secureRoute(<ItemCostingListPage/>)}/>
-                        <Route path="/item-costing/add" element={secureRoute(<ItemCostingFormPage/>)}/>
-                        <Route path="/item-costing/:id" element={secureRoute(<ItemCostingFormPage/>)}/>
                         <Route path="/projects/cut-optimiser" element={secureRoute(<CutOptimiserListPage/>)}/>
                         <Route path="/projects/cut-optimiser/add" element={secureRoute(<CutSheetOptimiser/>)}/>
                         <Route path="/projects/cut-optimiser/record/:recordId"
@@ -181,10 +181,8 @@ function App() {
                         <Route path="/vendors/edit/:id" element={secureRoute(<VendorFormPage/>)}/>
                         <Route path="/customers" element={secureRoute(<CustomersPage/>)}/>
                         <Route path="/project-templates" element={secureRoute(<ProjectTemplatesPage/>)}/>
-                        <Route path="/stock-purchase" element={superAdminRoute(<StockPurchasePage/>)}/>
-                        <Route path="/stock-purchase/add" element={superAdminRoute(<StockPurchaseAddPage/>)}/>
-                        <Route path="/stock-purchase/record/:purchaseId"
-                               element={superAdminRoute(<StockPurchaseAddPage/>)}/>
+                        <Route path="/stock-purchase" element={<Navigate to="/projects/lca" replace />}/>
+                        <Route path="/stock-purchase/add" element={<Navigate to="/projects/lca/add" replace />}/>
                         <Route path="/stock-purchase/item-trace/:itemId"
                                element={superAdminRoute(<StockPurchaseItemTracePage/>)}/>
                         <Route path="/stock-purchase/place-order" element={superAdminRoute(<PlaceStockOrderPage/>)} />
@@ -192,7 +190,6 @@ function App() {
                         <Route path="/items-to-order" element={secureRoute(<ItemsToOrderListPage/>)}/>
                         <Route path="/stock-maintenance" element={secureRoute(<StockMaintenancePage/>)}/>
                         <Route path="/stock-items" element={secureRoute(<StockItemsPage/>)}/>
-                        <Route path="/stock-item-code-names" element={secureRoute(<ItemCodeNamesPage/>)}/>
                         <Route path="/stock-manufacture" element={secureRoute(<StockManufacturePage/>)}/>
                         <Route path="/cdc-team-expence" element={cdcTeamRoute(<CdcTeamExpencePage/>)}/>
                         <Route path="/task"
@@ -220,7 +217,7 @@ function App() {
                         />
                         <Route
                             path="/projects/project-costing"
-                            element={secureRoute(<ProjectCostingPage />)}
+                            element={<Navigate to="/projects/quotation" replace />}
                         />
                         <Route
                             path="/stock-retrieval"

@@ -36,19 +36,6 @@ const ROUTE_BREADCRUMB_RULES = [
   },
   { pattern: "/projects/quotation", crumbs: () => [{ label: "Projects" }, { label: "Quotation" }] },
   { pattern: "/stock-planning", crumbs: () => [{ label: "Projects" }, { label: "Stock Planning" }] },
-  { pattern: "/item-costing", crumbs: () => [{ label: "Projects" }, { label: "Item Costing" }] },
-  {
-    pattern: "/item-costing/add",
-    crumbs: () => [{ label: "Projects" }, { label: "Item Costing", to: "/item-costing" }, { label: "Add Item Costing" }],
-  },
-  {
-    pattern: "/item-costing/:id",
-    crumbs: ({ id }) => [
-      { label: "Projects" },
-      { label: "Item Costing", to: "/item-costing" },
-      { label: `Item Costing #${id}` },
-    ],
-  },
   { pattern: "/projects/project-costing", crumbs: () => [{ label: "Projects" }, { label: "Project Costing" }] },
   { pattern: "/project-templates", crumbs: () => [{ label: "Projects" }, { label: "Project Templates" }] },
   { pattern: "/projects/requirements", crumbs: () => [{ label: "Projects" }, { label: "Requirements" }] },
@@ -119,52 +106,34 @@ const ROUTE_BREADCRUMB_RULES = [
     ],
   },
 
-  // Vendors, Customers, Orders
-  { pattern: "/vendors", crumbs: () => [{ label: "Vendors" }] },
-  { pattern: "/vendors/add", crumbs: () => [{ label: "Vendors", to: "/vendors" }, { label: "Add Vendor" }] },
+  // Suppliers, Customers, Orders
+  { pattern: "/vendors", crumbs: () => [{ label: "Suppliers" }] },
+  { pattern: "/vendors/add", crumbs: () => [{ label: "Suppliers", to: "/vendors" }, { label: "Add Supplier" }] },
   {
     pattern: "/vendors/edit/:id",
-    crumbs: ({ id }) => [{ label: "Vendors", to: "/vendors" }, { label: `Edit Vendor #${id}` }],
+    crumbs: ({ id }) => [{ label: "Suppliers", to: "/vendors" }, { label: `Edit Supplier #${id}` }],
   },
   { pattern: "/customers", crumbs: () => [{ label: "Customer Master" }] },
   { pattern: "/orders", crumbs: () => [{ label: "Orders" }] },
 
   // Stocks
   { pattern: "/stock-items", crumbs: () => [{ label: "Stocks" }, { label: "Item Master" }] },
-  { pattern: "/stock-item-code-names", crumbs: () => [{ label: "Stocks" }, { label: "Item Code" }] },
   { pattern: "/stocks", crumbs: () => [{ label: "Stocks" }, { label: "Stocks List" }] },
   { pattern: "/stock-maintenance", crumbs: () => [{ label: "Stocks" }, { label: "Stock Maintenance" }] },
   { pattern: "/stock-manufacture", crumbs: () => [{ label: "Stocks" }, { label: "Stock Manufacture" }] },
-  { pattern: "/stock-purchase", crumbs: () => [{ label: "Stocks" }, { label: "Received Goods" }] },
-  {
-    pattern: "/stock-purchase/add",
-    crumbs: () => [
-      { label: "Stocks" },
-      { label: "Received Goods", to: "/stock-purchase" },
-      { label: "Add Received Goods" },
-    ],
-  },
-  {
-    pattern: "/stock-purchase/record/:purchaseId",
-    crumbs: ({ purchaseId }) => [
-      { label: "Stocks" },
-      { label: "Received Goods", to: "/stock-purchase" },
-      { label: `Record #${purchaseId}` },
-    ],
-  },
   {
     pattern: "/stock-purchase/item-trace/:itemId",
     crumbs: ({ itemId }) => [
-      { label: "Stocks" },
-      { label: "Received Goods", to: "/stock-purchase" },
+      { label: "Projects" },
+      { label: "Landing Cost Actuals (LCA)", to: "/projects/lca" },
       { label: `Item Trace #${itemId}` },
     ],
   },
   { pattern: "/stock-purchase/place-order", crumbs: () => [{ label: "Stocks" }, { label: "Procurement Orders" }] },
   { pattern: "/items-to-order", crumbs: () => [{ label: "Stocks" }, { label: "Items to Order" }] },
-  { pattern: "/stock-retrieval", crumbs: () => [{ label: "Stocks" }, { label: "Stock Retrieval" }] },
-  { pattern: "/stock-acceptance", crumbs: () => [{ label: "Stocks" }, { label: "Stock Acceptance" }] },
-  { pattern: "/stock-return", crumbs: () => [{ label: "Stocks" }, { label: "Stock Return" }] },
+  { pattern: "/stock-retrieval", crumbs: () => [{ label: "Stocks" }, { label: "Item Retrieval" }] },
+  { pattern: "/stock-acceptance", crumbs: () => [{ label: "Stocks" }, { label: "Item Acceptance" }] },
+  { pattern: "/stock-return", crumbs: () => [{ label: "Stocks" }, { label: "Item Return" }] },
 
   // Other top-level modules
   { pattern: "/cdc-team-expence", crumbs: () => [{ label: "CDC Team Expence" }] },

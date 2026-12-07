@@ -56,9 +56,15 @@ def stock_acceptance_api_view(request):
     ).prefetch_related("grn_allocations__purchase_item__vendor_detail__vendor", "grn_allocations__retrieval_status")
 
     if supplied_status:
-        queryset = queryset.filter(retrieval_status=supplied_status)
+        queryset = queryset.filter(
+            retrieval_status=supplied_status,
+            costing_id__quotation_number__isnull=False,
+        )
     else:
-        queryset = queryset.filter(retrieval_status__status_name__iexact=RetrievalStatusInfo.STATUS_ITEM_SUPPLIED)
+        queryset = queryset.filter(
+            retrieval_status__status_name__iexact=RetrievalStatusInfo.STATUS_ITEM_SUPPLIED,
+            costing_id__quotation_number__isnull=False,
+        )
 
     if not (_is_admin_user(request.user) or _can_edit_stock_retrieval(request.user)):
         queryset = queryset.filter(costing_id__project__project_owner=request.user)

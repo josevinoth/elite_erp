@@ -143,7 +143,7 @@ class ProjectCostingSummaryView:
         }
 
     @transaction.atomic
-    def clone_from_quotation(self, quotation_summary):
+    def clone_from_quotation(self, quotation_summary, selected_item_ids=None):
         self.ensure_retrieval_statuses_seeded()
         costing = ProjectCostingSummaryInfo.objects.create(
             quotation_number=quotation_summary,
@@ -180,8 +180,16 @@ class ProjectCostingSummaryView:
         default_retrieval = RetrievalStatusInfo.objects.filter(status_name__iexact=RetrievalStatusInfo.STATUS_ITEM_REQUESTED).first()
         if not default_retrieval:
             default_retrieval = RetrievalStatusInfo.objects.create(status_name=RetrievalStatusInfo.STATUS_ITEM_REQUESTED)
+        no_action_retrieval = RetrievalStatusInfo.objects.filter(status_name__iexact=RetrievalStatusInfo.STATUS_NO_ACTION).first()
+        if not no_action_retrieval:
+            no_action_retrieval = RetrievalStatusInfo.objects.create(status_name=RetrievalStatusInfo.STATUS_NO_ACTION)
 
         for row in quotation_items:
+            row_status = (
+                default_retrieval
+                if (selected_item_ids is None or row.id in selected_item_ids)
+                else no_action_retrieval
+            )
             ProjectCostingItemInfo.objects.create(
                 costing_id=costing,
                 cost_type=row.cost_type,
@@ -202,7 +210,7 @@ class ProjectCostingSummaryView:
                 height=row.height,
                 volume=row.volume,
                 stock_status=row.stock_status,
-                retrieval_status=default_retrieval,
+                retrieval_status=row_status,
             )
         return costing
 
@@ -238,6 +246,7 @@ class ProjectCostingItemView:
         )
         queryset = ProjectCostingItemInfo.objects.select_related(
             "costing_id",
+            "costing_id__quotation_number",
             "cost_type",
             "item_category",
             "item_code__item_type",
@@ -248,7 +257,10 @@ class ProjectCostingItemView:
             "purchase_item",
             "purchase_item__vendor_detail__vendor",
         ).prefetch_related("grn_allocations__purchase_item__vendor_detail__vendor", "grn_allocations__retrieval_status")
-        queryset = queryset.filter(retrieval_status_id__in=allowed_status_ids)
+        queryset = queryset.filter(
+            retrieval_status_id__in=allowed_status_ids,
+            costing_id__quotation_number__isnull=False,
+        )
         items = list(queryset.order_by("id"))
         return {
             "items": ProjectCostingItemSerializer(items, many=True, context=self.get_serializer_context()).data,
@@ -260,6 +272,7 @@ class ProjectCostingItemView:
         status_obj = RetrievalStatusInfo.objects.filter(status_name__iexact=RetrievalStatusInfo.STATUS_ITEM_RETURN).first()
         queryset = ProjectCostingItemInfo.objects.select_related(
             "costing_id",
+            "costing_id__quotation_number",
             "cost_type",
             "item_category",
             "item_code__item_type",

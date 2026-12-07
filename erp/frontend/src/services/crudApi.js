@@ -502,6 +502,28 @@ export async function saveQuotationSummary(id, payload) {
   return parseJson(res);
 }
 
+export async function initiateQuotationItemRetrieval(quotationId, itemIds = []) {
+  const headers = await csrfHeaders();
+  const res = await fetch(`/api/quotations/${quotationId}/initiate-retrieval/`, {
+    method: "POST",
+    credentials: "include",
+    headers,
+    body: JSON.stringify({ item_ids: Array.isArray(itemIds) ? itemIds : [] }),
+  });
+  return parseJson(res);
+}
+
+export async function bulkUpdateQuotationItems(quotationId, payload) {
+  const headers = await csrfHeaders();
+  const res = await fetch(`/api/quotations/${quotationId}/items/bulk-update/`, {
+    method: "POST",
+    credentials: "include",
+    headers,
+    body: JSON.stringify(payload || {}),
+  });
+  return parseJson(res);
+}
+
 export async function deleteQuotationSummary(id) {
   const headers = await csrfHeaders();
   delete headers["Content-Type"];
@@ -1157,52 +1179,14 @@ export async function deleteLcaActualsById(lcaId) {
 
 
 // ── Lab Furniture Items ───────────────────────────────────
-export async function listItemCodeNames() {
-  const res = await fetch("/api/item-code-names/", { credentials: "include" });
-  return parseJson(res);
-}
-
-export async function createItemCodeName(payload) {
-  const headers = await csrfHeaders();
-  const res = await fetch("/api/item-code-names/create/", {
-    method: "POST",
-    credentials: "include",
-    headers,
-    body: JSON.stringify(payload),
-  });
-  return parseJson(res);
-}
-
-export async function updateItemCodeName(id, payload) {
-  const headers = await csrfHeaders();
-  const res = await fetch(`/api/item-code-names/${id}/`, {
-    method: "PATCH",
-    credentials: "include",
-    headers,
-    body: JSON.stringify(payload),
-  });
-  return parseJson(res);
-}
-
-export async function checkItemCodeNameDownstream(id) {
-  const res = await fetch(`/api/item-code-names/${id}/downstream-check/`, { credentials: "include" });
-  return parseJson(res);
-}
-
-export async function deleteItemCodeName(id) {
-  const headers = await csrfHeaders();
-  delete headers["Content-Type"];
-  const res = await fetch(`/api/item-code-names/${id}/`, {
-    method: "DELETE",
-    credentials: "include",
-    headers,
-  });
+export async function checkLabFurnitureItemDownstream(id) {
+  const res = await fetch(`/api/lab-furniture-items/${id}/downstream-check/`, { credentials: "include" });
   return parseJson(res);
 }
 
 export async function changeItemCodeNameLce(id, payload) {
   const headers = await csrfHeaders();
-  const res = await fetch(`/api/item-code-names/${id}/change-lce/`, {
+  const res = await fetch(`/api/lab-furniture-items/${id}/change-lce/`, {
     method: "POST",
     credentials: "include",
     headers,

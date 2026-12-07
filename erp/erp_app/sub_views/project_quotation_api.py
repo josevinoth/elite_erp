@@ -3,7 +3,7 @@ from decimal import Decimal
 from io import BytesIO
 
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db import IntegrityError
+from django.db import IntegrityError, transaction
 from django.http import HttpResponse, JsonResponse
 from django.views.decorators.csrf import csrf_protect
 from rest_framework import status
@@ -370,6 +370,243 @@ def quotations_list_api_view(request):
     project_id = request.GET.get("project_id")
     payload = ProjectQuotationSummaryView(request).list_payload(project_id=project_id)
     return Response(payload, status=status.HTTP_200_OK)
+
+
+@api_view(["POST"])
+@csrf_protect
+def initiate_quotation_item_retrieval_api_view(request, pk):
+    not_allowed = _ensure_authenticated(request)
+    if not_allowed:
+        return not_allowed
+
+    summary = ProjectQuotationSummaryInfo.objects.select_related("project", "status").filter(pk=pk).first()
+    if not summary:
+        return Response({"status": "error", "message": "Quotation not found."}, status=status.HTTP_404_NOT_FOUND)
+
+    current_status = _summary_status_name(summary)
+    if current_status != ProjectQuotationSummaryInfo.STATUS_COMPLETED:
+        return Response(
+            {
+                "status": "error",
+                "message": "Only a Completed (customer-approved) quotation can initiate item retrieval.",
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    if not summary.quotation_items.exists():
+        return Response(
+            {
+                "status": "error",
+                "message": "No quotation items found to initiate item retrieval.",
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    newer_completed = (
+        ProjectQuotationSummaryInfo.objects.filter(
+            project=summary.project,
+            status__status_name__iexact=ProjectQuotationSummaryInfo.STATUS_COMPLETED,
+            revision_number__gt=summary.revision_number,
+        )
+        .order_by("-revision_number", "-id")
+        .first()
+    )
+    if newer_completed:
+        return Response(
+            {
+                "status": "error",
+                "message": (
+                    f"A newer Completed quotation revision ({newer_completed.quotation_number} R{newer_completed.revision_number}) "
+                    "exists for this project. Please use the latest approved revision."
+                ),
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    from ..sub_models import ProjectCostingSummaryInfo
+    from ..sub_models.project_costing_items_mod import ProjectCostingItemInfo
+    from ..sub_models.retrieval_status_mod import RetrievalStatusInfo
+    from .project_costing_view import ProjectCostingSummaryView
+
+    raw_item_ids = request.data.get("item_ids") if isinstance(request.data, dict) else None
+    item_ids = [int(i) for i in (raw_item_ids or []) if str(i).isdigit()]
+    selected_id_set = set(item_ids) if item_ids else None
+
+    existing_costing = ProjectCostingSummaryInfo.objects.filter(quotation_number=summary).first()
+    if existing_costing:
+        ProjectCostingSummaryView.ensure_retrieval_statuses_seeded()
+        requested_status = RetrievalStatusInfo.objects.filter(
+            status_name__iexact=RetrievalStatusInfo.STATUS_ITEM_REQUESTED
+        ).first()
+        costing_items = list(
+            ProjectCostingItemInfo.objects.filter(costing_id=existing_costing)
+            .select_related("retrieval_status")
+            .order_by("id")
+        )
+        q_items_qs = ProjectQuotationItemInfo.objects.filter(quotation_number=summary).select_related(
+            "cost_type", "item_category", "item_code__item_type", "stock_status", "room_name"
+        ).order_by("id")
+        if selected_id_set is not None:
+            q_items_qs = q_items_qs.filter(id__in=selected_id_set)
+
+        updated_count = 0
+        used_costing_ids = set()
+        for q_row in q_items_qs:
+            matched = None
+            for c_row in costing_items:
+                if c_row.id in used_costing_ids:
+                    continue
+                if (
+                    str(c_row.item_code_id or "") == str(q_row.item_code_id or "")
+                    and str(c_row.room_name_id or "") == str(q_row.room_name_id or "")
+                ):
+                    matched = c_row
+                    break
+            if not matched:
+                for c_row in costing_items:
+                    if c_row.id in used_costing_ids:
+                        continue
+                    if str(c_row.item_code_id or "") == str(q_row.item_code_id or ""):
+                        matched = c_row
+                        break
+            if matched:
+                used_costing_ids.add(matched.id)
+                st_name = (matched.retrieval_status.status_name if matched.retrieval_status else "No Action").strip().lower()
+                if st_name == "no action":
+                    matched.retrieval_status = requested_status
+                    matched.save(update_fields=["retrieval_status", "updated_at"])
+                    updated_count += 1
+            else:
+                ProjectCostingItemInfo.objects.create(
+                    costing_id=existing_costing,
+                    cost_type=q_row.cost_type,
+                    item_category=q_row.item_category,
+                    item_name=q_row.item_name,
+                    item_code=q_row.item_code,
+                    item_type=q_row.item_type,
+                    room_name=q_row.room_name,
+                    purchase_qty=q_row.purchase_qty,
+                    requested_qty=q_row.requested_qty,
+                    cost_per_qty=q_row.cost_per_qty,
+                    max_cost=q_row.max_cost,
+                    min_cost=q_row.min_cost,
+                    actual_cost=q_row.actual_cost,
+                    total_cost=q_row.total_cost,
+                    length=q_row.length,
+                    width=q_row.width,
+                    height=q_row.height,
+                    volume=q_row.volume,
+                    stock_status=q_row.stock_status,
+                    retrieval_status=requested_status,
+                )
+                updated_count += 1
+
+        if not updated_count:
+            return Response(
+                {
+                    "status": "error",
+                    "message": "No 'No Action' items found among the selected items to initiate retrieval.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        costing = existing_costing
+        msg = f"Initiated item retrieval for {updated_count} item(s). Status set to Item Requested."
+    else:
+        costing = ProjectCostingSummaryView(request).clone_from_quotation(
+            summary, selected_item_ids=selected_id_set
+        )
+        count = len(selected_id_set) if selected_id_set is not None else summary.quotation_items.count()
+        msg = f"Item retrieval initiated for {count} item(s). Status set to Item Requested."
+
+    payload = ProjectQuotationSummaryView(request).detail_payload(summary)
+    return Response(
+        {
+            **payload,
+            "success": True,
+            "status": "success",
+            "costing_id": costing.id,
+            "message": msg,
+        },
+        status=status.HTTP_201_CREATED,
+    )
+
+
+@api_view(["POST"])
+@csrf_protect
+def bulk_update_quotation_items_api_view(request, pk):
+    not_allowed = _ensure_authenticated(request)
+    if not_allowed:
+        return not_allowed
+
+    summary = ProjectQuotationSummaryInfo.objects.select_related("project", "status").filter(pk=pk).first()
+    if not summary:
+        return Response({"status": "error", "message": "Quotation not found."}, status=status.HTTP_404_NOT_FOUND)
+
+    is_admin = _is_admin_user(request)
+    if _summary_status_name(summary) == ProjectQuotationSummaryInfo.STATUS_COMPLETED and not is_admin:
+        return Response(
+            {"status": "error", "message": "Completed quotation is read-only for non-admin users."},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+
+    data = request.data if isinstance(request.data, dict) else {}
+    item_ids = [int(i) for i in (data.get("item_ids") or []) if str(i).isdigit()]
+    if not item_ids:
+        return Response({"status": "error", "message": "Select at least one item to bulk update."}, status=status.HTTP_400_BAD_REQUEST)
+
+    room_id = data.get("room_name_id")
+    cost_type_id = data.get("cost_type_id")
+    requested_qty = data.get("requested_qty")
+    has_room = room_id not in (None, "")
+    has_cost_type = cost_type_id not in (None, "")
+    has_qty = requested_qty not in (None, "")
+
+    if not (has_room or has_cost_type or has_qty):
+        return Response(
+            {"status": "error", "message": "Provide at least one field (Room, Cost Type, or Requested Qty) to update."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    room_obj = RoomDataInfo.objects.filter(pk=room_id).first() if has_room else None
+    if has_room and not room_obj:
+        return Response({"status": "error", "message": "Invalid room selected."}, status=status.HTTP_400_BAD_REQUEST)
+
+    cost_type_obj = CostTypeInfo.objects.filter(pk=cost_type_id).first() if has_cost_type else None
+    if has_cost_type and not cost_type_obj:
+        return Response({"status": "error", "message": "Invalid cost type selected."}, status=status.HTTP_400_BAD_REQUEST)
+
+    qty_val = None
+    if has_qty:
+        try:
+            qty_val = Decimal(str(requested_qty))
+            if qty_val <= 0:
+                raise ValueError()
+        except Exception:
+            return Response({"status": "error", "message": "Requested Qty must be greater than 0."}, status=status.HTTP_400_BAD_REQUEST)
+
+    with transaction.atomic():
+        rows = list(ProjectQuotationItemInfo.objects.filter(quotation_number=summary, pk__in=item_ids))
+        for row in rows:
+            if has_room:
+                row.room_name = room_obj
+            if has_cost_type:
+                row.cost_type = cost_type_obj
+            if has_qty:
+                row.requested_qty = qty_val
+            row.save()
+        summary.full_recalculate()
+        summary.save()
+
+    payload = ProjectQuotationSummaryView(request).detail_payload(summary)
+    return Response(
+        {
+            **payload,
+            "success": True,
+            "status": "success",
+            "message": f"Bulk updated {len(rows)} quotation item(s).",
+        },
+        status=status.HTTP_200_OK,
+    )
 
 
 @api_view(["GET", "PATCH", "DELETE"])
@@ -979,7 +1216,7 @@ def import_quotation_items_excel_api_view(request, pk):
 
         item_master = (
             LabFurnitureItem.objects.select_related("item_category")
-            .filter(item_code_ref__item_code__iexact=item_code_input)
+            .filter(item_code__iexact=item_code_input)
             .order_by("id")
             .first()
         )
@@ -1148,7 +1385,7 @@ def check_project_quotation_lce_updates_api_view(request, pk):
     from ..utils.project_quotation_costs import resolve_lce_cost_for_item
 
     discrepancies = []
-    items = ProjectQuotationItemInfo.objects.select_related("item_code", "item_code__item_code_ref").filter(quotation_number=summary)
+    items = ProjectQuotationItemInfo.objects.select_related("item_code").filter(quotation_number=summary)
     for item in items:
         code_str = getattr(item.item_code, "item_code", "") if item.item_code else ""
         if not code_str:
@@ -1185,7 +1422,7 @@ def apply_project_quotation_lce_updates_api_view(request, pk):
     updated_count = 0
     with transaction.atomic():
         items = list(
-            ProjectQuotationItemInfo.objects.select_related("item_code", "item_code__item_code_ref").filter(quotation_number=summary)
+            ProjectQuotationItemInfo.objects.select_related("item_code").filter(quotation_number=summary)
         )
         for item in items:
             code_str = getattr(item.item_code, "item_code", "") if item.item_code else ""

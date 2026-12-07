@@ -6,14 +6,16 @@ import OrderedQtyPosModal from "../components/OrderedQtyPosModal";
 import ConsumedQtyProjectsModal from "../components/ConsumedQtyProjectsModal";
 import {
   changeItemCodeNameLce,
+  checkLabFurnitureItemDownstream,
   createLabFurnitureItem,
+  createLabFurnitureItemCategory,
   deleteLabFurnitureItem,
-  listItemCodeNames,
   listLabFurnitureItemCategories,
   listLabFurnitureItems,
   listUoms,
   listItemTypes,
   updateLabFurnitureItem,
+  updateLabFurnitureItemCategory,
 } from "../services/crudApi";
 
 const PROCUREMENT_CLASSIFICATION_OPTIONS = [
@@ -58,10 +60,22 @@ const COLUMNS = [
 
 const FIELDS = [
   {
-    key: "item_code_ref_id",
-    label: "Item Code _ Item Category _ Item Name",
+    key: "item_category_id",
+    label: "Item Category",
     required: true,
-    placeholder: "Search & select Item Code _ Category _ Name...",
+    placeholder: "Select Item Category",
+  },
+  {
+    key: "item_name",
+    label: "Item Name",
+    required: true,
+    placeholder: "Enter item name",
+  },
+  {
+    key: "item_code",
+    label: "Item Code",
+    required: true,
+    placeholder: "Enter item code (e.g. 11000)",
   },
   {
     key: "procurement_classification",
@@ -123,9 +137,6 @@ function withQuantityDefaults(row = {}) {
   const cat = (next.item_category || "").trim();
   const name = (next.item_name || "").trim();
   next.combined_item = [code, cat, name].filter(Boolean).join(" _ ") || "—";
-  if (!next.item_code_ref_id && next.item_name_ref_id) {
-    next.item_code_ref_id = next.item_name_ref_id;
-  }
   return next;
 }
 
@@ -144,19 +155,18 @@ function StockItemsPage() {
     saving: false,
   });
   const [categoryOptions, setCategoryOptions] = useState([]);
-  const [itemCodeOptions, setItemCodeOptions] = useState([]);
   const [uomOptions, setUomOptions] = useState([]);
   const [itemTypeOptions, setItemTypeOptions] = useState([]);
 
   const handleLceDropdownChange = useCallback(async (row, selectedLceId) => {
-    const codeRefId = row?.item_code_ref_id;
-    if (!codeRefId) return;
+    const itemId = row?.id;
+    if (!itemId) return;
     const opts = Array.isArray(row?.lce_options) ? row.lce_options : [];
     const chosen = opts.find((o) => String(o.lce_id) === String(selectedLceId));
     if (!chosen) return;
 
     try {
-      const resp = await changeItemCodeNameLce(codeRefId, {
+      const resp = await changeItemCodeNameLce(itemId, {
         lce_estimate_id: chosen.lce_id,
         lce_cost: chosen.lce_cost,
         apply_to_wip: null,
@@ -180,11 +190,11 @@ function StockItemsPage() {
   }, []);
 
   const handleConfirmLceChange = useCallback(async (applyToWip) => {
-    const codeRefId = lceChangeModal.item?.item_code_ref_id;
-    if (!codeRefId) return;
+    const itemId = lceChangeModal.item?.id;
+    if (!itemId) return;
     setLceChangeModal((prev) => ({ ...prev, saving: true }));
     try {
-      await changeItemCodeNameLce(codeRefId, {
+      await changeItemCodeNameLce(itemId, {
         lce_estimate_id: lceChangeModal.lceId,
         lce_cost: lceChangeModal.lceCost,
         apply_to_wip: applyToWip,
@@ -217,29 +227,6 @@ function StockItemsPage() {
     return categories;
   }, []);
 
-  const loadItemCodeNames = useCallback(async () => {
-    const data = await listItemCodeNames();
-    const rows = Array.isArray(data.item_code_names) ? data.item_code_names : [];
-    const options = rows.map((itemCodeName) => {
-      const category = itemCodeName.item_category || "";
-      const label = category
-        ? `${itemCodeName.item_code} _ ${category} _ ${itemCodeName.item_name}`
-        : `${itemCodeName.item_code} _ ${itemCodeName.item_name}`;
-      return {
-        value: String(itemCodeName.id),
-        label,
-        itemCode: itemCodeName.item_code,
-        itemName: itemCodeName.item_name,
-        itemCategory: category,
-        itemCategoryId: itemCodeName.item_category_id == null ? "" : String(itemCodeName.item_category_id),
-        procurementClassification: itemCodeName.procurement_classification || "",
-        businessCriticality: itemCodeName.business_criticality || "",
-      };
-    });
-    setItemCodeOptions(options);
-    return options;
-  }, []);
-
   const loadUoms = useCallback(async () => {
     const data = await listUoms();
     const rows = Array.isArray(data) ? data : (Array.isArray(data?.uoms) ? data.uoms : []);
@@ -263,13 +250,12 @@ function StockItemsPage() {
   }, []);
 
   useEffect(() => {
-    Promise.all([loadCategories(), loadItemCodeNames(), loadUoms(), loadItemTypes()]).catch(() => {
+    Promise.all([loadCategories(), loadUoms(), loadItemTypes()]).catch(() => {
       setCategoryOptions([]);
-      setItemCodeOptions([]);
       setUomOptions([]);
       setItemTypeOptions([]);
     });
-  }, [loadCategories, loadItemCodeNames, loadUoms, loadItemTypes]);
+  }, [loadCategories, loadUoms, loadItemTypes]);
 
   const fetchFn = useCallback(async () => {
     const data = await listLabFurnitureItems();
@@ -285,30 +271,8 @@ function StockItemsPage() {
   }, []);
 
   const enrichPayload = useCallback(
-    (payload) => {
-      const next = { ...payload };
-      const selected = itemCodeOptions.find(
-        (opt) =>
-          String(opt.value) === String(payload.item_code_ref_id || "") ||
-          String(opt.itemCode || "").trim().toLowerCase() === String(payload.item_code_ref_id || "").trim().toLowerCase()
-      );
-      if (selected) {
-        next.item_code_ref_id = selected.value;
-        next.item_name_ref_id = selected.value;
-        next.item_code = selected.itemCode;
-        next.item_name = selected.itemName;
-        next.item_category_id = selected.itemCategoryId;
-        next.item_category = selected.itemCategory;
-        if (!next.procurement_classification && selected.procurementClassification) {
-          next.procurement_classification = selected.procurementClassification;
-        }
-        if (!next.business_criticality && selected.businessCriticality) {
-          next.business_criticality = selected.businessCriticality;
-        }
-      }
-      return withQuantityDefaults(next);
-    },
-    [itemCodeOptions]
+    (payload) => withQuantityDefaults({ ...payload }),
+    []
   );
 
   const createFn = useCallback(
@@ -331,61 +295,42 @@ function StockItemsPage() {
     () => [
       {
         ...FIELDS[0],
-        options: itemCodeOptions,
-        filterOption: (candidate, input) => {
-          if (!input || !input.trim()) return true;
-          const terms = input.toLowerCase().trim().split(/\s+/).filter(Boolean);
-          const text = [
-            candidate.label,
-            candidate.data?.itemCode,
-            candidate.data?.itemCategory,
-            candidate.data?.itemName,
-          ]
-            .filter(Boolean)
-            .join(" ")
-            .toLowerCase();
-          return terms.every((t) => text.includes(t));
+        options: categoryOptions,
+        isClearable: false,
+        onAppend: async (newName) => {
+          const data = await createLabFurnitureItemCategory({ name: newName });
+          const created = data?.item_category;
+          await loadCategories();
+          return created?.id ? String(created.id) : "";
         },
-        placeholder: "Search & select Item Code _ Category _ Name...",
-        isClearable: true,
-        getEditValue: (row) => row.item_code_ref_id || row.item_name_ref_id || row.item_code || "",
+        onEditOption: async (categoryId, newName) => {
+          await updateLabFurnitureItemCategory(categoryId, { name: newName });
+          await loadCategories();
+          setRefreshKey((k) => k + 1);
+          return String(categoryId);
+        },
       },
       FIELDS[1],
       FIELDS[2],
+      FIELDS[3],
+      FIELDS[4],
       {
-        ...FIELDS[3],
+        ...FIELDS[5],
         options: itemTypeOptions,
         isClearable: false,
       },
       {
-        ...FIELDS[4],
+        ...FIELDS[6],
         options: uomOptions,
         isClearable: false,
       },
-      ...FIELDS.slice(5),
+      ...FIELDS.slice(7),
     ],
-    [itemCodeOptions, itemTypeOptions, uomOptions]
+    [categoryOptions, itemTypeOptions, uomOptions]
   );
 
   const computeValues = useCallback(
     (changedKey, _changedValue, allValues) => {
-      if (changedKey === "item_code_ref_id") {
-        const selected = itemCodeOptions.find(
-          (option) =>
-            String(option.value) === String(allValues.item_code_ref_id || "") ||
-            String(option.itemCode || "").trim().toLowerCase() === String(allValues.item_code_ref_id || "").trim().toLowerCase()
-        );
-        return {
-          item_code_ref_id: selected ? selected.value : "",
-          item_name_ref_id: selected ? selected.value : "",
-          item_code: selected?.itemCode || "",
-          item_name: selected?.itemName || "",
-          item_category_id: selected?.itemCategoryId || "",
-          item_category: selected?.itemCategory || "",
-          procurement_classification: selected?.procurementClassification || allValues.procurement_classification || "",
-          business_criticality: selected?.businessCriticality || allValues.business_criticality || "",
-        };
-      }
 
     if (["physical_qty", "ordered_qty", "total_reqd", "recommended_free_stock_qty"].includes(changedKey)) {
       const physicalQty = Number(allValues.physical_qty || 0);
@@ -419,7 +364,7 @@ function StockItemsPage() {
       * (Number.isFinite(width) ? width : 0)
       * (Number.isFinite(height) ? height : 0);
     return { volume: volume.toFixed(3) };
-  }, [itemCodeOptions]);
+  }, []);
 
   const columns = useMemo(() => {
     return COLUMNS.map((col) => {
@@ -660,6 +605,32 @@ function StockItemsPage() {
     });
   }, [handleLceDropdownChange]);
 
+  const checkDeleteAllowedFn = useCallback(async (row) => {
+    try {
+      const data = await checkLabFurnitureItemDownstream(row.id);
+      if (data?.has_downstream) {
+        return {
+          allowed: false,
+          title: "Cannot Delete Item",
+          type: "warning",
+          message: data.message || `Item "${row.item_code}" cannot be deleted because it is referenced downstream:`,
+          details: data.details || [],
+          cancelLabel: "Close",
+        };
+      }
+    } catch (_err) {
+      // Fall back to standard delete confirmation
+    }
+    return {
+      allowed: true,
+      title: "Confirm Delete Item",
+      type: "danger",
+      message: `Are you sure you want to delete "${row.item_code} — ${row.item_name}"?`,
+      confirmLabel: "Delete",
+      cancelLabel: "Cancel",
+    };
+  }, []);
+
   return (
     <>
       <CrudPage
@@ -670,6 +641,7 @@ function StockItemsPage() {
         createFn={createFn}
         updateFn={updateFn}
         deleteFn={deleteLabFurnitureItem}
+        checkDeleteAllowedFn={checkDeleteAllowedFn}
         computeValues={computeValues}
         tableMaxHeight="58vh"
         tableWrapClassName="users-table-wrap--item-master"

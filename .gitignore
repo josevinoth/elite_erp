@@ -18,6 +18,8 @@ db.sqlite3-journal
 /erp/media/
 /erp/logs/
 /erp/staticfiles/
+erp/erp_app/migrations/*.py
+!erp/erp_app/migrations/__init__.py
 
 # ── Local DB backups / dumps ────────────────────────────────────────
 /erp/erp_app/sub_db/*.backup

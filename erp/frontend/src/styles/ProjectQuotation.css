@@ -208,6 +208,28 @@
   color: #495057;
 }
 
+/* Override 10-column widths from .project-costing-items-table for the 8-column Quotation Items table */
+.project-costing-items-table.pq-items-table {
+  min-width: 1050px;
+}
+
+.project-costing-items-table.pq-items-table th:nth-child(1),
+.project-costing-items-table.pq-items-table td:nth-child(1) { width: 44px; min-width: 44px; max-width: 44px; text-align: center; }   /* Checkbox */
+.project-costing-items-table.pq-items-table th:nth-child(2),
+.project-costing-items-table.pq-items-table td:nth-child(2) { width: 130px; min-width: 110px; } /* Room */
+.project-costing-items-table.pq-items-table th:nth-child(3),
+.project-costing-items-table.pq-items-table td:nth-child(3) { width: 110px; min-width: 95px; }  /* Cost Type */
+.project-costing-items-table.pq-items-table th:nth-child(4),
+.project-costing-items-table.pq-items-table td:nth-child(4) { width: 360px; min-width: 300px; } /* Item (Category _ Name _ Code) */
+.project-costing-items-table.pq-items-table th:nth-child(5),
+.project-costing-items-table.pq-items-table td:nth-child(5) { width: 115px; min-width: 100px; } /* Requested Qty */
+.project-costing-items-table.pq-items-table th:nth-child(6),
+.project-costing-items-table.pq-items-table td:nth-child(6) { width: 130px; min-width: 115px; } /* Retrieval Status */
+.project-costing-items-table.pq-items-table th:nth-child(7),
+.project-costing-items-table.pq-items-table td:nth-child(7) { width: 160px; min-width: 130px; } /* Rejection Comment */
+.project-costing-items-table.pq-items-table th:nth-child(8),
+.project-costing-items-table.pq-items-table td:nth-child(8) { width: 85px; min-width: 75px; }   /* Actions */
+
 .pq-hidden-file-input {
   position: absolute;
   width: 1px;
@@ -454,7 +476,7 @@
 .pq-card .card-body,
 .pq-card-body {
   padding: 1.25rem 1.25rem 1.5rem;
-  background: #ffffff;
+  background: transparent;
 }
 
 .pq-clickable-row {
