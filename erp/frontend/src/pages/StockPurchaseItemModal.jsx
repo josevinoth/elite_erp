@@ -157,6 +157,7 @@ function StockPurchaseItemModal({
 
     const handleSubmit = (e) => {
         e.preventDefault();
+        e.stopPropagation();
         setFormError("");
 
         // Validation: All fields mandatory

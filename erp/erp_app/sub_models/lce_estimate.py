@@ -155,6 +155,14 @@ class LCEEstimateItem(models.Model):
         on_delete=models.PROTECT,
         related_name="lce_item_rows",
     )
+    vendor = models.ForeignKey(
+        "erp_app.Vendor",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="lce_items",
+    )
+    reference = models.CharField(max_length=200, blank=True, default="")
     item_category = models.CharField(max_length=200, blank=True)
     item_name = models.CharField(max_length=200, blank=True)
     min_cost = models.DecimalField(max_digits=14, decimal_places=2, default=0)

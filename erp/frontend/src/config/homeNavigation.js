@@ -52,17 +52,17 @@ export const homeNavItems = [
         icon: "projectTemplates",
       },
       {
-        label: "Stock Retrieval",
+        label: "Item Retrieval",
         to: "/stock-retrieval",
         icon: "stockRetrieval",
       },
       {
-        label: "Stock Acceptance",
+        label: "Item Acceptance",
         to: "/stock-acceptance",
         icon: "stockAcceptance",
       },
       {
-        label: "Stock Return",
+        label: "Item Return",
         to: "/stock-return",
         icon: "stockReturn",
       },
@@ -101,17 +101,17 @@ export const homeNavItems = [
         icon: "itemsToOrder",
       },
       {
-        label: "Stock Retrieval",
+        label: "Item Retrieval",
         to: "/stock-retrieval",
         icon: "stockRetrieval",
       },
       {
-        label: "Stock Acceptance",
+        label: "Item Acceptance",
         to: "/stock-acceptance",
         icon: "stockAcceptance",
       },
       {
-        label: "Stock Return",
+        label: "Item Return",
         to: "/stock-return",
         icon: "stockReturn",
       },

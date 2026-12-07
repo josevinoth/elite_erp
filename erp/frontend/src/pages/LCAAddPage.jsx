@@ -570,11 +570,7 @@ function LCAAddPage() {
       {loading ? (
         <PageLoader label="Loading..." />
       ) : (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            handleSave();
-          }}
+        <div
           style={{ width: "100%", display: "flex", flexDirection: "column", alignItems: "center" }}
         >
           {/* ========== CARD 3: Supplier Purchase & Items ========== */}
@@ -605,19 +601,47 @@ function LCAAddPage() {
                   currencyOptions={currencyOptions}
                   foreignCurrencyId={form.foreign_currency_id}
                   onForeignCurrencyChange={(val) => handleChange("foreign_currency_id", val)}
-                  onPurchaseSynced={({ vendorDetailId: vdId, items, itemIds }) => {
+                  onPurchaseSynced={async ({ vendorDetailId: vdId, items, itemIds }) => {
                     if (vdId) setVendorDetailId(vdId);
+                    let nextFormState = form;
+                    let idsToLink = selectedItemIds;
                     if (Array.isArray(items)) {
                       setLinkedItems(items);
-                      const ids = Array.isArray(itemIds) ? itemIds : items.map((i) => i.id).filter(Boolean);
-                      setSelectedItemIds(ids);
+                      idsToLink = Array.isArray(itemIds) ? itemIds : items.map((i) => i.id).filter(Boolean);
+                      setSelectedItemIds(idsToLink);
                       const calculatedExWorks = calculateLinkedItemsTotalPrice(items);
-                      setForm((prev) =>
-                        calculateFormulas({
-                          ...prev,
-                          ex_works_material_cost: toFixed(calculatedExWorks, 3),
-                        })
-                      );
+                      nextFormState = calculateFormulas({
+                        ...form,
+                        ex_works_material_cost: toFixed(calculatedExWorks, 3),
+                      });
+                      setForm(nextFormState);
+                    }
+                    if (!lcaId && vdId) {
+                      try {
+                        const created = await createLcaActuals({
+                          ...nextFormState,
+                          vendor_detail_id: vdId,
+                          item_ids: idsToLink,
+                          created_by: getSessionUser()?.username || "System",
+                        });
+                        const newId = created?.lca_actuals?.id;
+                        if (newId) {
+                          navigate(`/projects/lca/record/${newId}`, { replace: true });
+                        }
+                      } catch (_err) {
+                        // Keep form open if auto-create fails
+                      }
+                    } else if (lcaId && Array.isArray(items)) {
+                      try {
+                        await updateLcaActualsById(lcaId, {
+                          ...nextFormState,
+                          vendor_detail_id: vdId || vendorDetailId,
+                          item_ids: idsToLink,
+                          created_by: getSessionUser()?.username || "System",
+                        });
+                      } catch (_err) {
+                        // Non-blocking sync
+                      }
                     }
                   }}
                 />
@@ -1155,8 +1179,9 @@ function LCAAddPage() {
               </span>
             ) : null}
             <button
-              type="submit"
+              type="button"
               className="crud-add-btn"
+              onClick={handleSave}
               disabled={saving || loading}
             >
               <BsPlusCircleFill aria-hidden="true" />
@@ -1170,7 +1195,7 @@ function LCAAddPage() {
               Cancel
             </button>
           </div>
-        </form>
+        </div>
       )}
 
       {/* ------------------- Selection Modal ------------------- */}
