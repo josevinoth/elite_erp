@@ -155,14 +155,8 @@ class ProjectQuotationSummaryView:
             "message": "Quotation summaries loaded successfully.",
         }
 
-    def detail_payload(self, summary):
-        items = list(
-            ProjectQuotationItemInfo.objects.filter(quotation_number=summary)
-            .select_related("quotation_number", "cost_type", "item_category", "item_code__item_type", "room_name")
-            .defer("item_type")
-            .order_by("id")
-        )
-        serialized_items = ProjectQuotationItemSerializer(items, many=True, context=self.get_serializer_context()).data
+    def _attach_costing_retrieval_fields(self, summary, serialized_items):
+        """Attach retrieval status and costing item metadata from the linked ProjectCostingSummaryInfo."""
         costing = ProjectCostingSummaryInfo.objects.filter(quotation_number=summary).first()
         if costing:
             costing_items = list(
@@ -211,6 +205,19 @@ class ProjectQuotationSummaryView:
                 q_row["retrieval_status"] = "No Action"
                 q_row["rejection_comment"] = ""
                 q_row["accepted_qty"] = "0"
+        return serialized_items
+
+    def detail_payload(self, summary):
+        items = list(
+            ProjectQuotationItemInfo.objects.filter(quotation_number=summary)
+            .select_related("quotation_number", "cost_type", "item_category", "item_code__item_type", "room_name")
+            .defer("item_type")
+            .order_by("id")
+        )
+        serialized_items = self._attach_costing_retrieval_fields(
+            summary,
+            ProjectQuotationItemSerializer(items, many=True, context=self.get_serializer_context()).data,
+        )
 
         validation = self._validation_payload(items, "Quotation summary validated successfully.")
         return {
@@ -246,12 +253,16 @@ class ProjectQuotationItemView:
             items,
             "Quotation items validated successfully.",
         )
+        serialized_items = ProjectQuotationSummaryView(request=self.request)._attach_costing_retrieval_fields(
+            summary,
+            ProjectQuotationItemSerializer(items, many=True, context=self.get_serializer_context()).data,
+        )
         return {
             "quotation_number": summary.quotation_number,
             "project_id": summary.project_id,
             "project_name": summary.project_name,
             "total_quotation_cost": str(total_cost),
-            "items": ProjectQuotationItemSerializer(items, many=True, context=self.get_serializer_context()).data,
+            "items": serialized_items,
             "bom_hierarchy": ProjectQuotationItemSerializer.build_nested_hierarchy(items, context=self.get_serializer_context()),
             "status": validation["status"],
             "message": validation["message"],

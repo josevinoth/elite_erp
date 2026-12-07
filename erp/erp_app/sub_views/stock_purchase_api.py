@@ -1358,7 +1358,9 @@ def stock_purchase_detail_api_view(request, pk):
     if "total_after_tax" in p:
         obj.total_after_tax = _to_decimal(p.get("total_after_tax", obj.total_after_tax))
     obj.notes = p.get("notes", obj.notes)
-    obj.status_id = p.get("status_id", obj.status_id)
+    if "status_id" in p:
+        raw_status_id = p.get("status_id")
+        obj.status_id = int(raw_status_id) if str(raw_status_id or "").strip().isdigit() else None
     obj.save()
 
     # Update items if provided

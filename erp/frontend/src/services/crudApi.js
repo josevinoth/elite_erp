@@ -502,13 +502,24 @@ export async function saveQuotationSummary(id, payload) {
   return parseJson(res);
 }
 
-export async function initiateQuotationItemRetrieval(quotationId) {
+export async function initiateQuotationItemRetrieval(quotationId, itemIds = []) {
   const headers = await csrfHeaders();
   const res = await fetch(`/api/quotations/${quotationId}/initiate-retrieval/`, {
     method: "POST",
     credentials: "include",
     headers,
-    body: JSON.stringify({}),
+    body: JSON.stringify({ item_ids: Array.isArray(itemIds) ? itemIds : [] }),
+  });
+  return parseJson(res);
+}
+
+export async function bulkUpdateQuotationItems(quotationId, payload) {
+  const headers = await csrfHeaders();
+  const res = await fetch(`/api/quotations/${quotationId}/items/bulk-update/`, {
+    method: "POST",
+    credentials: "include",
+    headers,
+    body: JSON.stringify(payload || {}),
   });
   return parseJson(res);
 }

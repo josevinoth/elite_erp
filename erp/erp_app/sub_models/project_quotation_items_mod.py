@@ -225,15 +225,15 @@ class ProjectQuotationItemInfo(models.Model):
 
     requested_qty = models.DecimalField(max_digits=14, decimal_places=2, default=0)
     purchase_qty = models.DecimalField(max_digits=14, decimal_places=2, default=0)
-    cost_per_qty = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    cost_per_qty = models.DecimalField(max_digits=14, decimal_places=3, default=0)
     length = models.DecimalField(max_digits=14, decimal_places=2, default=0)
     width = models.DecimalField(max_digits=14, decimal_places=2, default=0)
     height = models.DecimalField(max_digits=14, decimal_places=2, default=0)
     volume = models.DecimalField(max_digits=14, decimal_places=2, default=0)
-    max_cost = models.DecimalField(max_digits=16, decimal_places=2, default=0)
-    min_cost = models.DecimalField(max_digits=16, decimal_places=2, default=0)
-    actual_cost = models.DecimalField(max_digits=16, decimal_places=2, default=0)
-    total_cost = models.DecimalField(max_digits=16, decimal_places=2, default=0)
+    max_cost = models.DecimalField(max_digits=16, decimal_places=3, default=0)
+    min_cost = models.DecimalField(max_digits=16, decimal_places=3, default=0)
+    actual_cost = models.DecimalField(max_digits=16, decimal_places=3, default=0)
+    total_cost = models.DecimalField(max_digits=16, decimal_places=3, default=0)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -335,21 +335,26 @@ class ProjectQuotationItemInfo(models.Model):
 
         validate_project_quotation_hierarchy(self.quotation_number, candidate=self)
 
-        # Ensure all DecimalField(decimal_places=2) values are quantized to 2 decimals before full_clean()
+        # Ensure DecimalField values are quantized before full_clean()
         for field_name in (
             "requested_qty",
             "purchase_qty",
-            "cost_per_qty",
-            "max_cost",
-            "min_cost",
-            "actual_cost",
-            "total_cost",
             "length",
             "width",
             "height",
             "volume",
         ):
             setattr(self, field_name, _q2(getattr(self, field_name, 0)))
+
+        for field_name in (
+            "cost_per_qty",
+            "max_cost",
+            "min_cost",
+            "actual_cost",
+            "total_cost",
+        ):
+            val = getattr(self, field_name, 0)
+            setattr(self, field_name, Decimal(str(val or 0)).quantize(Decimal("0.001")))
 
     def save(self, *args, **kwargs):
         self.full_clean()

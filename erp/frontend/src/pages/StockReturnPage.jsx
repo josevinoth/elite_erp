@@ -68,6 +68,7 @@ function StockReturnPage() {
     const searchLower = searchText.trim().toLowerCase();
     const enrichedRows = items.map((row) => ({
       ...row,
+      combined_item: [row?.item_category, row?.item_name, row?.item_code].filter(Boolean).join(" _ ") || "-",
       return_allocation: formatReturnBreakdown(row, "pending"),
     }));
     const globalSearched = searchLower
@@ -90,9 +91,7 @@ function StockReturnPage() {
 
   const tableColumns = [
     { key: "costing_id", label: "Costing ID" },
-    { key: "item_category", label: "Item Category" },
-    { key: "item_name", label: "Item Name" },
-    { key: "item_code", label: "Item Code" },
+    { key: "combined_item", label: "Item (Category _ Name _ Code)" },
     { key: "stock_status", label: "Stock Status", exportValue: (row) => row?.stock_status?.status_name || "-" },
     { key: "requested_qty", label: "Requested Qty" },
     { key: "return_qty", label: "Return Qty" },
@@ -224,11 +223,11 @@ function StockReturnPage() {
   return (
     <section className="module-page stock-retrieval-page">
       <div className="crud-page__header stock-retrieval-toolbar">
-        <h1 className="module-page__title module-page__title--stock">Stock Return</h1>
+        <h1 className="module-page__title module-page__title--stock">Item Return</h1>
       </div>
       {confirmation.open ? (
         <ActionConfirmationPage
-          title="Stock Return Confirmation"
+          title="Item Return Confirmation"
           alertType={confirmation.alertType}
           message={confirmation.message}
           summary={confirmation.summary || {}}
@@ -288,13 +287,13 @@ function StockReturnPage() {
         <>
           <AlertMessage
             type="info"
-            message="Return requests are now initiated from Project Costing. This page is used only for return approval/rejection."
+            message="Return requests are initiated from Project Quotation. This page is used only for return approval/rejection."
           />
 
           <TableSearchAndDownload
             rows={filteredItems}
             columns={tableColumns}
-            title="Stock Return"
+            title="Item Return"
             onSearchChange={setSearchText}
             showDownloadButton={true}
           />
@@ -303,28 +302,26 @@ function StockReturnPage() {
               <thead>
                 <tr>
                   <th>Costing ID</th>
-                  <th>Item Category</th>
-                  <th>Item Name</th>
-                  <th>Item Code</th>
+                  <th>Item (Category _ Name _ Code)</th>
                   <th>Stock Status</th>
                   <th className="stock-retrieval-table__right">Requested Qty</th>
                   <th className="stock-retrieval-table__right">Return Qty</th>
                   <th>FIFO GRN Allocation</th>
+                  <th>Updated By</th>
+                  <th>Updated On</th>
                   <th>Return Status</th>
                   <th>Action</th>
                   <th>Rejection Comments</th>
                 </tr>
                 <tr>
                   <th><input className="users-table__filter-input" type="text" placeholder="Filter" value={columnFilters.costing_id ?? ""} onChange={(e) => setColumnFilters((prev) => ({ ...prev, costing_id: e.target.value }))} /></th>
-                  <th><input className="users-table__filter-input" type="text" placeholder="Filter" value={columnFilters.item_category ?? ""} onChange={(e) => setColumnFilters((prev) => ({ ...prev, item_category: e.target.value }))} /></th>
-                  <th><input className="users-table__filter-input" type="text" placeholder="Filter" value={columnFilters.item_name ?? ""} onChange={(e) => setColumnFilters((prev) => ({ ...prev, item_name: e.target.value }))} /></th>
-                  <th><input className="users-table__filter-input" type="text" placeholder="Filter" value={columnFilters.item_code ?? ""} onChange={(e) => setColumnFilters((prev) => ({ ...prev, item_code: e.target.value }))} /></th>
+                  <th><input className="users-table__filter-input" type="text" placeholder="Filter" value={columnFilters.combined_item ?? ""} onChange={(e) => setColumnFilters((prev) => ({ ...prev, combined_item: e.target.value }))} /></th>
                   <th><input className="users-table__filter-input" type="text" placeholder="Filter" value={columnFilters.stock_status ?? ""} onChange={(e) => setColumnFilters((prev) => ({ ...prev, stock_status: e.target.value }))} /></th>
                   <th><input className="users-table__filter-input" type="text" placeholder="Filter" value={columnFilters.requested_qty ?? ""} onChange={(e) => setColumnFilters((prev) => ({ ...prev, requested_qty: e.target.value }))} /></th>
                   <th><input className="users-table__filter-input" type="text" placeholder="Filter" value={columnFilters.return_qty ?? ""} onChange={(e) => setColumnFilters((prev) => ({ ...prev, return_qty: e.target.value }))} /></th>
                   <th><input className="users-table__filter-input" type="text" placeholder="Filter" value={columnFilters.return_allocation ?? ""} onChange={(e) => setColumnFilters((prev) => ({ ...prev, return_allocation: e.target.value }))} /></th>
-                   <th></th>
-                   <th></th>
+                  <th></th>
+                  <th></th>
                   <th><input className="users-table__filter-input" type="text" placeholder="Filter" value={columnFilters.retrieval_status ?? ""} onChange={(e) => setColumnFilters((prev) => ({ ...prev, retrieval_status: e.target.value }))} /></th>
                   <th></th>
                   <th><input className="users-table__filter-input" type="text" placeholder="Filter" value={columnFilters.rejection_comment ?? ""} onChange={(e) => setColumnFilters((prev) => ({ ...prev, rejection_comment: e.target.value }))} /></th>
@@ -333,16 +330,14 @@ function StockReturnPage() {
               <tbody>
                 {filteredItems.length === 0 ? (
                   <tr>
-                    <td colSpan={13} className="stock-retrieval-empty">No return items found.</td>
+                    <td colSpan={11} className="stock-retrieval-empty">No return items found.</td>
                   </tr>
                 ) : filteredItems.map((row) => {
                   const canEdit = isAdmin || isStockRole || String(row?.project_owner_id || "") === currentUserId;
                   return (
                     <tr key={row.id}>
                       <td>{row?.costing_id || "-"}</td>
-                      <td>{row.item_category || "-"}</td>
-                      <td>{row.item_name || "-"}</td>
-                      <td>{row.item_code || "-"}</td>
+                      <td>{row.combined_item}</td>
                       <td>{row?.stock_status?.status_name || "-"}</td>
                       <td className="stock-retrieval-table__right">{row.requested_qty}</td>
                       <td className="stock-retrieval-table__right">{row.return_qty || "0"}</td>

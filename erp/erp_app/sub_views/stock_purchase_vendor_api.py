@@ -84,7 +84,30 @@ def create_stock_purchase_vendor_detail_api_view(request):
     if not invoice_date:
         return JsonResponse({"message": "Invoice date is required."}, status=400)
     if _invoice_number_exists(invoice_number):
-        return JsonResponse({"message": "Invoice number already exists."}, status=400)
+        orphan = (
+            StockPurchaseVendorDetail.objects.filter(invoice_number__iexact=invoice_number)
+            .filter(items__isnull=True, lca_records__isnull=True)
+            .first()
+        )
+        if not orphan:
+            return JsonResponse({"message": "Invoice number already exists."}, status=400)
+        po_id = payload.get("purchase_order_id")
+        po = None
+        if po_id:
+            from ..sub_models.place_stock_order_mod import PlaceStockOrderInfo
+            po = PlaceStockOrderInfo.objects.filter(pk=po_id).first()
+        orphan.vendor = vendor
+        orphan.purchase_order = po
+        orphan.invoice_number = invoice_number
+        orphan.invoice_date = invoice_date
+        orphan.tax = _to_decimal(payload.get("tax"), "0")
+        orphan.total_value = _to_decimal(payload.get("total_value"), "0")
+        orphan.total_after_tax = _to_decimal(payload.get("total_after_tax"), "0")
+        raw_sid = payload.get("status_id")
+        orphan.status_id = int(raw_sid) if str(raw_sid or "").strip().isdigit() else None
+        orphan.notes = payload.get("notes", "")
+        orphan.save()
+        return JsonResponse({"success": True, "vendor_detail": _serialize(orphan)}, status=200)
 
     po_id = payload.get("purchase_order_id")
     po = None
@@ -92,6 +115,7 @@ def create_stock_purchase_vendor_detail_api_view(request):
         from ..sub_models.place_stock_order_mod import PlaceStockOrderInfo
         po = PlaceStockOrderInfo.objects.filter(pk=po_id).first()
 
+    raw_sid = payload.get("status_id")
     obj = StockPurchaseVendorDetail.objects.create(
         vendor=vendor,
         purchase_order=po,
@@ -100,6 +124,8 @@ def create_stock_purchase_vendor_detail_api_view(request):
         tax=_to_decimal(payload.get("tax"), "0"),
         total_value=_to_decimal(payload.get("total_value"), "0"),
         total_after_tax=_to_decimal(payload.get("total_after_tax"), "0"),
+        status_id=int(raw_sid) if str(raw_sid or "").strip().isdigit() else None,
+        notes=payload.get("notes", ""),
     )
     return JsonResponse({"success": True, "vendor_detail": _serialize(obj)}, status=201)
 
@@ -135,12 +161,24 @@ def stock_purchase_vendor_detail_api_view(request, pk):
         return JsonResponse({"message": "Invoice number already exists."}, status=400)
 
     obj.vendor = next_vendor
+    if "purchase_order_id" in payload:
+        po_id = payload.get("purchase_order_id")
+        if po_id:
+            from ..sub_models.place_stock_order_mod import PlaceStockOrderInfo
+            obj.purchase_order = PlaceStockOrderInfo.objects.filter(pk=po_id).first()
+        else:
+            obj.purchase_order = None
     obj.invoice_number = next_invoice_number
     obj.invoice_date = next_invoice_date
     obj.tax = _to_decimal(payload.get("tax", obj.tax), str(obj.tax))
     obj.total_value = _to_decimal(payload.get("total_value", obj.total_value), str(obj.total_value))
     if "total_after_tax" in payload:
         obj.total_after_tax = _to_decimal(payload.get("total_after_tax", obj.total_after_tax), str(obj.total_after_tax))
+    if "status_id" in payload:
+        raw_sid = payload.get("status_id")
+        obj.status_id = int(raw_sid) if str(raw_sid or "").strip().isdigit() else None
+    if "notes" in payload:
+        obj.notes = payload.get("notes")
     obj.save()
     return JsonResponse({"success": True, "vendor_detail": _serialize(obj)})
 

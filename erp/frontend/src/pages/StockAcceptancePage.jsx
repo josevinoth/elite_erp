@@ -80,6 +80,7 @@ function StockAcceptancePage() {
    const mapRows = useCallback((rows = []) => (
      rows.map((row) => ({
        ...row,
+       combined_item: [row?.item_category, row?.item_name, row?.item_code].filter(Boolean).join(" _ ") || "-",
        grn_summary: formatGrnSummary(row),
        supplied_qty: getSuppliedQty(row),
        can_edit: isAdmin || isStockRole || String(row?.project_owner_id || "") === currentUserId,
@@ -117,9 +118,7 @@ function StockAcceptancePage() {
      { key: "quotation_number", label: "Quotation Number" },
      { key: "project_code", label: "Project ID" },
      { key: "project_name", label: "Project Name" },
-     { key: "item_category", label: "Item Category" },
-     { key: "item_name", label: "Item Name" },
-     { key: "item_code", label: "Item Code" },
+     { key: "combined_item", label: "Item (Category _ Name _ Code)" },
      { key: "grn_summary", label: "GRN Breakdown" },
      { key: "item_type", label: "Item Type" },
      { key: "purchase_qty", label: "Purchase Qty" },
@@ -208,11 +207,11 @@ function StockAcceptancePage() {
   return (
     <section className="module-page stock-acceptance-page">
       <div className="crud-page__header stock-acceptance-toolbar">
-        <h1 className="module-page__title module-page__title--stock">Stock Acceptance</h1>
+        <h1 className="module-page__title module-page__title--stock">Item Acceptance</h1>
       </div>
       {confirmation.open ? (
         <ActionConfirmationPage
-          title="Stock Acceptance Confirmation"
+          title="Item Acceptance Confirmation"
           alertType={confirmation.alertType}
           message={confirmation.message}
           summary={confirmation.summary || {}}
@@ -250,7 +249,7 @@ function StockAcceptancePage() {
             <TableSearchAndDownload
               rows={filteredItems}
               columns={tableColumns}
-              title="Stock Acceptance"
+              title="Item Acceptance"
               onSearchChange={setSearchText}
               showDownloadButton={true}
             />
@@ -261,9 +260,7 @@ function StockAcceptancePage() {
                 <th>Quotation Number</th>
                 <th>Project ID</th>
                 <th>Project Name</th>
-                <th>Item Category</th>
-                <th>Item Name</th>
-                <th>Item Code</th>
+                <th>Item (Category _ Name _ Code)</th>
                 <th>GRN Breakdown</th>
                 <th>Item Type</th>
                 <th className="project-costing-table__right">Purchase Qty</th>
@@ -279,9 +276,7 @@ function StockAcceptancePage() {
                  <th><input className="users-table__filter-input" type="text" placeholder="Filter" value={columnFilters.quotation_number ?? ""} onChange={(e) => setColumnFilters(prev => ({ ...prev, quotation_number: e.target.value }))} /></th>
                  <th><input className="users-table__filter-input" type="text" placeholder="Filter" value={columnFilters.project_code ?? ""} onChange={(e) => setColumnFilters(prev => ({ ...prev, project_code: e.target.value }))} /></th>
                  <th><input className="users-table__filter-input" type="text" placeholder="Filter" value={columnFilters.project_name ?? ""} onChange={(e) => setColumnFilters(prev => ({ ...prev, project_name: e.target.value }))} /></th>
-                 <th><input className="users-table__filter-input" type="text" placeholder="Filter" value={columnFilters.item_category ?? ""} onChange={(e) => setColumnFilters(prev => ({ ...prev, item_category: e.target.value }))} /></th>
-                 <th><input className="users-table__filter-input" type="text" placeholder="Filter" value={columnFilters.item_name ?? ""} onChange={(e) => setColumnFilters(prev => ({ ...prev, item_name: e.target.value }))} /></th>
-                 <th><input className="users-table__filter-input" type="text" placeholder="Filter" value={columnFilters.item_code ?? ""} onChange={(e) => setColumnFilters(prev => ({ ...prev, item_code: e.target.value }))} /></th>
+                 <th><input className="users-table__filter-input" type="text" placeholder="Filter" value={columnFilters.combined_item ?? ""} onChange={(e) => setColumnFilters(prev => ({ ...prev, combined_item: e.target.value }))} /></th>
                  <th><input className="users-table__filter-input" type="text" placeholder="Filter" value={columnFilters.grn_summary ?? ""} onChange={(e) => setColumnFilters(prev => ({ ...prev, grn_summary: e.target.value }))} /></th>
                  <th><input className="users-table__filter-input" type="text" placeholder="Filter" value={columnFilters.item_type ?? ""} onChange={(e) => setColumnFilters(prev => ({ ...prev, item_type: e.target.value }))} /></th>
                  <th><input className="users-table__filter-input" type="text" placeholder="Filter" value={columnFilters.purchase_qty ?? ""} onChange={(e) => setColumnFilters(prev => ({ ...prev, purchase_qty: e.target.value }))} /></th>
@@ -297,16 +292,14 @@ function StockAcceptancePage() {
               <tbody>
                 {filteredItems.length === 0 ? (
                  <tr>
-                   <td colSpan={16} className="project-costing-empty">No item supplied rows found.</td>
+                   <td colSpan={14} className="project-costing-empty">No item supplied rows found.</td>
                  </tr>
                ) : filteredItems.map((row) => (
                 <tr key={row.id}>
                   <td>{row.quotation_number || "-"}</td>
                   <td>{row.project_code || "-"}</td>
                   <td>{row.project_name || "-"}</td>
-                  <td>{row.item_category || "-"}</td>
-                  <td>{row.item_name || "-"}</td>
-                  <td>{row.item_code || "-"}</td>
+                  <td>{row.combined_item || "-"}</td>
                   <td>{row.grn_summary || "-"}</td>
                   <td>{row.item_type || "-"}</td>
                   <td className="project-costing-table__right">{row.purchase_qty}</td>
