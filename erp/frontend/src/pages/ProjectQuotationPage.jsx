@@ -16,6 +16,7 @@ import {
 import {
   addRoom,
   applyProjectQuotationLceUpdates,
+  bulkUpdateQuotationItems,
   checkProjectQuotationLceUpdates,
   createQuotationItem,
   createQuotationSummary,
@@ -85,18 +86,20 @@ const recalculateSummary = (summary) => {
   const contingencyRatio = asPercent(summary?.contingency);
   const markupRatio = asPercent(summary?.markup);
 
-  const finalMaterialCost = totalMaterialCost * contingencyRatio;
+  const finalMaterialCost = totalMaterialCost + totalMaterialCost * contingencyRatio;
   const totalCostToElite = finalMaterialCost
     + toNumber(summary?.transportation)
     + toNumber(summary?.food_accomodation)
     + toNumber(summary?.loading)
     + toNumber(summary?.unloading)
     + toNumber(summary?.installation)
-    + toNumber(summary?.business_development);
-  const totalMarkup = markupRatio * totalMaterialCost;
+    + toNumber(summary?.business_development)
+    + toNumber(summary?.petrol_expenses)
+    + toNumber(summary?.transport_installation_team);
+  const totalMarkup = totalCostToElite * markupRatio;
   const plannedOrderValue = totalCostToElite + totalMarkup;
-  const denominator = (1 - markupRatio) - plannedOrderValue;
-  const discount = denominator === 0 ? 0 : plannedOrderValue / denominator;
+  const denominator = 1 - markupRatio;
+  const discount = denominator <= 0 ? 0 : plannedOrderValue * (markupRatio / denominator);
   const undiscountedQuoteValue = plannedOrderValue + discount;
   const factor = totalMaterialCost === 0 ? 0 : undiscountedQuoteValue / totalMaterialCost;
 
@@ -160,9 +163,7 @@ const QUOTATION_STATUS_OPTIONS = [
 const EMPTY_ITEM_FILTERS = {
   room_name: "",
   cost_type: "",
-  item_category: "",
-  item_name: "",
-  item_code: "",
+  item_combined: "",
   item_type: "",
   purchase_qty: "",
   requested_qty: "",
@@ -302,6 +303,15 @@ function ProjectQuotationPage({ projectId = null, embedded = false, onSummarySta
 
   const [savingSummary, setSavingSummary] = useState(false);
   const [initiatingRetrieval, setInitiatingRetrieval] = useState(false);
+  const [selectedItemIds, setSelectedItemIds] = useState([]);
+  const [bulkModalOpen, setBulkModalOpen] = useState(false);
+  const [bulkSaving, setBulkSaving] = useState(false);
+  const [bulkForm, setBulkForm] = useState({
+    room_name_id: "",
+    cost_type_id: "",
+    requested_qty: "",
+    error: "",
+  });
   const [returningItem, setReturningItem] = useState(false);
   const [returnItemTarget, setReturnItemTarget] = useState(null);
   const [returnQtyModal, setReturnQtyModal] = useState({
@@ -555,9 +565,7 @@ function ProjectQuotationPage({ projectId = null, embedded = false, onSummarySta
       const rowValues = {
         room_name: row.room_name?.room_name || "",
         cost_type: row.cost_type?.name || row.cost_type_name || row.cost_type || "",
-        item_category: row.item_category || "",
-        item_name: row.item_name || "",
-        item_code: row.item_code || "",
+        item_combined: [row.item_category, row.item_name, row.item_code].filter(Boolean).join(" _ "),
         item_type: row.item_type || "",
         purchase_qty: row.purchase_qty ?? "",
         requested_qty: row.requested_qty ?? "",
@@ -1106,10 +1114,14 @@ function ProjectQuotationPage({ projectId = null, embedded = false, onSummarySta
 
   const handleInitiateRetrieval = useCallback(async () => {
     if (!summary?.id) return;
+    if (!selectedItemIds.length) {
+      showStatus("Please select at least one item using the checkboxes to initiate retrieval.", "warning");
+      return;
+    }
     setInitiatingRetrieval(true);
-    setItemStatus(null);
+    clearStatus();
     try {
-      const response = await initiateQuotationItemRetrieval(summary.id);
+      const response = await initiateQuotationItemRetrieval(summary.id, selectedItemIds);
       if (response?.quotation) {
         setSummary(response.quotation);
       }
@@ -1118,19 +1130,76 @@ function ProjectQuotationPage({ projectId = null, embedded = false, onSummarySta
       } else {
         await loadItemsForSummary(summary.id);
       }
-      setItemStatus({
-        type: "success",
-        message: response?.message || "Item retrieval initiated successfully. Items moved to Item Requested.",
-      });
+      setSelectedItemIds([]);
+      showStatus(response?.message || "Item retrieval initiated successfully. Items moved to Item Requested.", "success");
     } catch (error) {
-      setItemStatus({
-        type: "error",
-        message: error?.message || "Failed to initiate item retrieval.",
-      });
+      showStatus(error?.message || "Failed to initiate item retrieval.", "error");
     } finally {
       setInitiatingRetrieval(false);
     }
-  }, [loadItemsForSummary, summary?.id]);
+  }, [clearStatus, loadItemsForSummary, selectedItemIds, showStatus, summary?.id]);
+
+  const handleBulkUpdateSubmit = useCallback(async () => {
+    if (!summary?.id || !selectedItemIds.length) return;
+    const hasRoom = Boolean(bulkForm.room_name_id);
+    const hasCostType = Boolean(bulkForm.cost_type_id);
+    const hasQty = String(bulkForm.requested_qty || "").trim() !== "";
+    if (!hasRoom && !hasCostType && !hasQty) {
+      setBulkForm((prev) => ({
+        ...prev,
+        error: "Enter or select at least one field (Room, Cost Type, or Requested Qty) to update.",
+      }));
+      return;
+    }
+    if (hasQty && toNumber(bulkForm.requested_qty) <= 0) {
+      setBulkForm((prev) => ({ ...prev, error: "Requested Qty must be greater than 0." }));
+      return;
+    }
+    setBulkSaving(true);
+    try {
+      const payload = {
+        item_ids: selectedItemIds,
+        ...(hasRoom ? { room_name_id: bulkForm.room_name_id } : {}),
+        ...(hasCostType ? { cost_type_id: bulkForm.cost_type_id } : {}),
+        ...(hasQty ? { requested_qty: bulkForm.requested_qty } : {}),
+      };
+      const response = await bulkUpdateQuotationItems(summary.id, payload);
+      if (response?.quotation) {
+        setSummary(response.quotation);
+      }
+      if (Array.isArray(response?.items)) {
+        setItems(response.items);
+      } else {
+        await loadItemsForSummary(summary.id);
+      }
+      setSelectedItemIds([]);
+      setBulkModalOpen(false);
+      showStatus(response?.message || "Selected quotation items updated.", "success");
+    } catch (error) {
+      setBulkForm((prev) => ({
+        ...prev,
+        error: error?.message || "Failed to bulk update items.",
+      }));
+    } finally {
+      setBulkSaving(false);
+    }
+  }, [bulkForm, loadItemsForSummary, selectedItemIds, showStatus, summary?.id]);
+
+  const toggleSelectItem = useCallback((itemId) => {
+    setSelectedItemIds((prev) =>
+      prev.includes(itemId) ? prev.filter((id) => id !== itemId) : [...prev, itemId]
+    );
+  }, []);
+
+  const toggleSelectAllFiltered = useCallback(() => {
+    const visibleIds = filteredItems.map((row) => row.id).filter(Boolean);
+    const allSelected = visibleIds.length > 0 && visibleIds.every((id) => selectedItemIds.includes(id));
+    if (allSelected) {
+      setSelectedItemIds((prev) => prev.filter((id) => !visibleIds.includes(id)));
+    } else {
+      setSelectedItemIds((prev) => Array.from(new Set([...prev, ...visibleIds])));
+    }
+  }, [filteredItems, selectedItemIds]);
 
   const handleOpenReturnModal = useCallback((row) => {
     const max = toNumber(row?.accepted_qty) || toNumber(row?.requested_qty);
@@ -1169,14 +1238,14 @@ function ProjectQuotationPage({ projectId = null, embedded = false, onSummarySta
       });
       await refreshSelectedSummary(summary.id);
       await loadItemsForSummary(summary.id);
-      setItemStatus({ type: "success", message: `FIFO return request created for ${trimmedValue} quantity.` });
+      showStatus(`FIFO return request created for ${trimmedValue} quantity.`, "success");
       closeReturnQtyModal();
     } catch (err) {
       setReturnQtyModal((prev) => ({ ...prev, error: err?.message || "Failed to create return request." }));
     } finally {
       setReturningItem(false);
     }
-  }, [closeReturnQtyModal, loadItemsForSummary, refreshSelectedSummary, returnItemTarget, returnQtyModal.maxQty, returnQtyModal.value, summary?.id]);
+  }, [closeReturnQtyModal, loadItemsForSummary, refreshSelectedSummary, returnItemTarget, returnQtyModal.maxQty, returnQtyModal.value, showStatus, summary?.id]);
 
   const removeSummary = useCallback(async (summaryRow) => {
     const quotationId = summaryRow?.id;
@@ -1929,32 +1998,40 @@ function ProjectQuotationPage({ projectId = null, embedded = false, onSummarySta
                 <button
                   type="button"
                   className="crud-add-btn"
+                  onClick={() => {
+                    setBulkForm({ room_name_id: "", cost_type_id: "", requested_qty: "", error: "" });
+                    setBulkModalOpen(true);
+                  }}
+                  disabled={isQuotationReadOnly || selectedItemIds.length === 0}
+                  title={selectedItemIds.length === 0 ? "Select items using checkboxes to bulk update" : `Bulk update ${selectedItemIds.length} selected item(s)`}
+                >
+                  Bulk Update{selectedItemIds.length ? ` (${selectedItemIds.length})` : ""}
+                </button>
+                <button
+                  type="button"
+                  className="crud-add-btn"
                   style={summary?.retrieval_initiated && !summary?.has_no_action_items ? { backgroundColor: "#0f766e", borderColor: "#0f766e" } : undefined}
                   onClick={handleInitiateRetrieval}
                   disabled={
                     initiatingRetrieval
                     || !isSavedCompletedQuotation
                     || !items.length
-                    || (Boolean(summary?.retrieval_initiated) && !Boolean(summary?.has_no_action_items))
+                    || selectedItemIds.length === 0
                     || Boolean(summary?.has_newer_completed_revision)
                   }
                   title={
-                    summary?.retrieval_initiated && !summary?.has_no_action_items
-                      ? "Item retrieval already initiated for all items"
-                      : summary?.has_newer_completed_revision
+                    summary?.has_newer_completed_revision
                       ? "A newer Completed quotation revision exists for this project"
                       : !isSavedCompletedQuotation
                       ? "Save quotation as Completed (customer-approved) first"
-                      : !items.length
-                      ? "Add items first"
-                      : "Start item retrieval process for this approved quotation"
+                      : selectedItemIds.length === 0
+                      ? "Select items using checkboxes to initiate retrieval"
+                      : `Initiate item retrieval for ${selectedItemIds.length} selected item(s)`
                   }
                 >
-                  {summary?.retrieval_initiated && !summary?.has_no_action_items
-                    ? "Retrieval Initiated"
-                    : initiatingRetrieval
+                  {initiatingRetrieval
                     ? "Initiating..."
-                    : "Initiate Item Retrieval"}
+                    : `Initiate Item Retrieval${selectedItemIds.length ? ` (${selectedItemIds.length})` : ""}`}
                 </button>
               </div>
             </CardHeader>
@@ -2010,25 +2087,33 @@ function ProjectQuotationPage({ projectId = null, embedded = false, onSummarySta
               ) : null}
 
               <div className="users-table-wrap users-table-wrap--fit pq-table-wrap-items project-costing-table-wrap project-costing-table-wrap--items">
-                <table className="users-table users-table--quotation project-costing-table project-costing-table--quotation project-costing-items-table">
+                <table className="users-table users-table--quotation project-costing-table project-costing-table--quotation project-costing-items-table pq-items-table">
                   <thead>
                     <tr>
+                      <th style={{ width: "38px", textAlign: "center" }}>
+                        <input
+                          type="checkbox"
+                          aria-label="Select all visible items"
+                          checked={
+                            filteredItems.length > 0
+                            && filteredItems.every((r) => selectedItemIds.includes(r.id))
+                          }
+                          onChange={toggleSelectAllFiltered}
+                        />
+                      </th>
                       <th>Room</th>
                       <th>Cost Type</th>
-                      <th>Item Category</th>
-                      <th>Item Name</th>
-                      <th>Item Code</th>
+                      <th>Item (Category _ Name _ Code)</th>
                       <th className="project-costing-table__right">Requested Qty</th>
                       <th>Retrieval Status</th>
                       <th>Rejection Comment</th>
                       <th className="project-costing-table__center">Actions</th>
                     </tr>
                     <tr>
+                      <th></th>
                       <th><input className="users-table__filter-input" type="text" placeholder="Filter" value={itemColumnFilters.room_name} onChange={(event) => setItemColumnFilters((prev) => ({ ...prev, room_name: event.target.value }))} /></th>
                       <th><input className="users-table__filter-input" type="text" placeholder="Filter" value={itemColumnFilters.cost_type} onChange={(event) => setItemColumnFilters((prev) => ({ ...prev, cost_type: event.target.value }))} /></th>
-                      <th><input className="users-table__filter-input" type="text" placeholder="Filter" value={itemColumnFilters.item_category} onChange={(event) => setItemColumnFilters((prev) => ({ ...prev, item_category: event.target.value }))} /></th>
-                      <th><input className="users-table__filter-input" type="text" placeholder="Filter" value={itemColumnFilters.item_name} onChange={(event) => setItemColumnFilters((prev) => ({ ...prev, item_name: event.target.value }))} /></th>
-                      <th><input className="users-table__filter-input" type="text" placeholder="Filter" value={itemColumnFilters.item_code} onChange={(event) => setItemColumnFilters((prev) => ({ ...prev, item_code: event.target.value }))} /></th>
+                      <th><input className="users-table__filter-input" type="text" placeholder="Filter" value={itemColumnFilters.item_combined} onChange={(event) => setItemColumnFilters((prev) => ({ ...prev, item_combined: event.target.value }))} /></th>
                       <th><input className="users-table__filter-input" type="text" placeholder="Filter" value={itemColumnFilters.requested_qty} onChange={(event) => setItemColumnFilters((prev) => ({ ...prev, requested_qty: event.target.value }))} /></th>
                       <th><input className="users-table__filter-input" type="text" placeholder="Filter" value={itemColumnFilters.retrieval_status} onChange={(event) => setItemColumnFilters((prev) => ({ ...prev, retrieval_status: event.target.value }))} /></th>
                       <th><input className="users-table__filter-input" type="text" placeholder="Filter" value={itemColumnFilters.rejection_comment} onChange={(event) => setItemColumnFilters((prev) => ({ ...prev, rejection_comment: event.target.value }))} /></th>
@@ -2038,10 +2123,11 @@ function ProjectQuotationPage({ projectId = null, embedded = false, onSummarySta
                   <tbody>
                     {filteredItems.length === 0 ? (
                       <tr>
-                        <td colSpan={9} className="project-costing-empty">No quotation items found.</td>
+                        <td colSpan={8} className="project-costing-empty">No quotation items found.</td>
                       </tr>
                     ) : filteredItems.map((row) => {
                       const rowCostType = row.cost_type?.name || row.cost_type_name || row.cost_type || "-";
+                      const combinedItem = [row.item_category, row.item_name, row.item_code].filter(Boolean).join(" _ ") || "-";
                       const retrievalName = row.retrieval_status || "No Action";
                       const isAccepted = String(retrievalName).trim().toLowerCase() === "item accepted";
                       return (
@@ -2051,11 +2137,17 @@ function ProjectQuotationPage({ projectId = null, embedded = false, onSummarySta
                           onClick={() => openEditItemModal(row)}
                           title={isQuotationReadOnly ? "View item" : "Click row to edit item"}
                         >
+                          <td className="project-costing-table__center" onClick={(e) => e.stopPropagation()}>
+                            <input
+                              type="checkbox"
+                              checked={selectedItemIds.includes(row.id)}
+                              onChange={() => toggleSelectItem(row.id)}
+                              aria-label={`Select item ${row.item_code || row.id}`}
+                            />
+                          </td>
                           <td>{row.room_name?.room_name || "-"}</td>
                           <td>{rowCostType}</td>
-                          <td>{row.item_category || "-"}</td>
-                          <td>{row.item_name || "-"}</td>
-                          <td>{row.item_code || "-"}</td>
+                          <td style={{ minWidth: "280px", whiteSpace: "normal", fontWeight: 600 }}>{combinedItem}</td>
                           <td className="project-costing-table__right">{row.requested_qty}</td>
                           <td>
                             <span className={getRetrievalBadgeClass(retrievalName)}>{retrievalName}</span>
@@ -2063,15 +2155,6 @@ function ProjectQuotationPage({ projectId = null, embedded = false, onSummarySta
                           <td className="project-costing-comment-cell">{row.rejection_comment || "-"}</td>
                           <td className="project-costing-table__center" onClick={(e) => e.stopPropagation()}>
                             <div className="project-costing-inline-actions">
-                              <button
-                                type="button"
-                                className="users-action users-action--edit"
-                                onClick={() => openEditItemModal(row)}
-                                disabled={isQuotationReadOnly}
-                                title={isQuotationReadOnly ? "Completed quotation is read-only for non-admin users" : "Edit"}
-                              >
-                                <BsPencilSquare aria-hidden="true" />
-                              </button>
                               {isAccepted && row.costing_id && row.costing_item_id ? (
                                 <button
                                   type="button"
@@ -2271,6 +2354,66 @@ function ProjectQuotationPage({ projectId = null, embedded = false, onSummarySta
             />
           </label>
           {returnQtyModal.error ? <p className="project-costing-text--error">{returnQtyModal.error}</p> : null}
+        </div>
+      </ConfirmPopupModal>
+
+      <ConfirmPopupModal
+        open={bulkModalOpen}
+        type="info"
+        maxWidth="540px"
+        title={`Bulk Update (${selectedItemIds.length} Item${selectedItemIds.length === 1 ? "" : "s"})`}
+        message="Leave any field blank/unchanged to keep its existing value."
+        confirmLabel={bulkSaving ? "Updating..." : "Apply Bulk Update"}
+        cancelLabel="Cancel"
+        onConfirm={handleBulkUpdateSubmit}
+        onCancel={() => !bulkSaving && setBulkModalOpen(false)}
+        confirmDisabled={bulkSaving}
+        cancelDisabled={bulkSaving}
+      >
+        <div className="project-costing-modal-content" style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
+          {bulkForm.error ? <AlertMessage type="danger" message={bulkForm.error} /> : null}
+          <label className="project-costing-form-label">
+            Room
+            <select
+              className="project-costing-input"
+              value={bulkForm.room_name_id}
+              onChange={(e) => setBulkForm((prev) => ({ ...prev, room_name_id: e.target.value, error: "" }))}
+            >
+              <option value="">-- Keep existing --</option>
+              {roomOptions.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.room_name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="project-costing-form-label">
+            Cost Type
+            <select
+              className="project-costing-input"
+              value={bulkForm.cost_type_id}
+              onChange={(e) => setBulkForm((prev) => ({ ...prev, cost_type_id: e.target.value, error: "" }))}
+            >
+              <option value="">-- Keep existing --</option>
+              {costTypes.map((ct) => (
+                <option key={ct.id} value={ct.id}>
+                  {ct.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="project-costing-form-label">
+            Requested Qty
+            <input
+              type="number"
+              min="0.01"
+              step="any"
+              className="project-costing-input project-costing-input--numeric"
+              placeholder="Leave blank to keep existing"
+              value={bulkForm.requested_qty}
+              onChange={(e) => setBulkForm((prev) => ({ ...prev, requested_qty: e.target.value, error: "" }))}
+            />
+          </label>
         </div>
       </ConfirmPopupModal>
 

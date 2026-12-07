@@ -22,6 +22,7 @@ import {
   listItemTypes,
   listLabFurnitureItemCategories,
   listLabFurnitureItems,
+  listLcaMeta,
   listPlacedStockOrders,
   listStockPurchaseStatusOptions,
   listUoms,
@@ -388,10 +389,12 @@ export default function SupplierPurchaseSection({
 
   const [statusId, setStatusId] = useState("");
   const [statusOptions, setStatusOptions] = useState([]);
+  const [fallbackCurrencies, setFallbackCurrencies] = useState([]);
   const [savingPurchaseDetails, setSavingPurchaseDetails] = useState(false);
   const [savingItems, setSavingItems] = useState(false);
   const [purchaseStatus, setPurchaseStatus] = useState("");
   const [itemsStatus, setItemsStatus] = useState("");
+  const [currencyError, setCurrencyError] = useState(false);
 
   const [showVendorModal, setShowVendorModal] = useState(false);
   const [showItemModal, setShowItemModal] = useState(false);
@@ -426,8 +429,9 @@ export default function SupplierPurchaseSection({
       listVendorCategories(),
       listPlacedStockOrders(),
       listStockPurchaseStatusOptions(),
+      listLcaMeta().catch(() => ({ currencies: [] })),
     ])
-      .then(([vendorData, itemData, categoryData, uomData, itemTypeData, vendorCatData, poData, statusData]) => {
+      .then(([vendorData, itemData, categoryData, uomData, itemTypeData, vendorCatData, poData, statusData, lcaMeta]) => {
         if (!alive) return;
         setVendorOptions(vendorData.vendors || []);
         setItemMasterOptions(itemData.lab_furniture_items || []);
@@ -436,9 +440,23 @@ export default function SupplierPurchaseSection({
         setItemTypeOptions(Array.isArray(itemTypeData) ? itemTypeData : (itemTypeData?.item_types || []));
         setVendorCategoryOptions(vendorCatData.categories || []);
         setPoOptions(poData.orders || []);
-        setStatusOptions(statusData.status_options || []);
+        const opts = statusData.status_options || [];
+        setStatusOptions(opts);
+        const pendingOpt = opts.find((o) => String(o.name || "").trim().toLowerCase() === "pending");
+        if (pendingOpt) {
+          setStatusId((prev) => prev || String(pendingOpt.id));
+        }
+        const metaCurrencies = Array.isArray(lcaMeta?.currencies)
+          ? lcaMeta.currencies.map((c) => ({
+              value: c.id,
+              label: c.label || `${c.country_name} - ${c.currency_code}`,
+              currency_code: c.currency_code,
+            }))
+          : [];
+        setFallbackCurrencies(metaCurrencies);
       })
       .catch(() => { });
+
     return () => { alive = false; };
   }, []);
 
@@ -498,7 +516,7 @@ export default function SupplierPurchaseSection({
       setNotes(record.notes || "");
       setItems(loadedItems.length ? loadedItems : [emptyItem(1)]);
       setNextItemId((loadedItems.reduce((max, row) => Math.max(max, Number(row.rowId) || 0), 0) || 0) + 1);
-      setStatusId(record.status_id ? String(record.status_id) : "");
+      setStatusId((prev) => (record.status_id ? String(record.status_id) : prev));
 
       if (onPurchaseSynced) {
         const persistedItems = loadedItems.filter((r) => r.id);
@@ -619,6 +637,10 @@ export default function SupplierPurchaseSection({
       setPurchaseStatus("Invoice date is required.");
       return;
     }
+    if (!statusId) {
+      setPurchaseStatus("Status is required.");
+      return;
+    }
 
     setSavingPurchaseDetails(true);
     try {
@@ -693,7 +715,7 @@ export default function SupplierPurchaseSection({
       invoice_number: vendorFormValues.invoice_number,
       invoice_date: vendorFormValues.invoice_date,
       items: cleanedItems,
-      status_id: statusId,
+      status_id: statusId || null,
       total_value: totalVal,
       total_after_tax: totalAfterTax,
     };
@@ -779,32 +801,30 @@ export default function SupplierPurchaseSection({
 
   const handleSaveItemFromModal = async (savedItem) => {
     let updatedItems = [];
-    setItems((prev) => {
-      if (savedItem.rowId) {
-        updatedItems = prev.map((row) => (row.rowId === savedItem.rowId ? { ...row, ...savedItem } : row));
+    if (savedItem.rowId) {
+      updatedItems = items.map((row) => (row.rowId === savedItem.rowId ? { ...row, ...savedItem } : row));
+    } else {
+      const isSingleEmptyStub =
+        items.length === 1 &&
+        !items[0].item_code &&
+        !items[0].item_master_id &&
+        !items[0].item_code_id &&
+        !items[0].item_name;
+
+      const newRow = {
+        ...savedItem,
+        rowId: isSingleEmptyStub ? items[0].rowId : nextItemId,
+      };
+
+      if (isSingleEmptyStub) {
+        updatedItems = [newRow];
       } else {
-        const isSingleEmptyStub =
-          prev.length === 1 &&
-          !prev[0].item_code &&
-          !prev[0].item_master_id &&
-          !prev[0].item_code_id &&
-          !prev[0].item_name;
-
-        const newRow = {
-          ...savedItem,
-          rowId: isSingleEmptyStub ? prev[0].rowId : nextItemId,
-        };
-
-        if (isSingleEmptyStub) {
-          updatedItems = [newRow];
-        } else {
-          setNextItemId((id) => id + 1);
-          updatedItems = [...prev, newRow];
-        }
+        setNextItemId((id) => id + 1);
+        updatedItems = [...items, newRow];
       }
-      return updatedItems;
-    });
+    }
 
+    setItems(updatedItems);
     if (updatedItems.length && savedPurchaseDetailId) {
       await persistItemsToBackend(updatedItems);
     }
@@ -874,6 +894,8 @@ export default function SupplierPurchaseSection({
       await persistItemsToBackend(updated);
     }
   };
+
+  const resolvedCurrencyOptions = currencyOptions.length ? currencyOptions : fallbackCurrencies;
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
@@ -1018,12 +1040,15 @@ export default function SupplierPurchaseSection({
           </div>
 
           <div className="modal-form__row">
-            <label className="modal-form__label" htmlFor="lca-sp-status">Status</label>
+            <label className="modal-form__label" htmlFor="lca-sp-status">
+              <span>Status <span style={{ color: "#ef4444" }}>*</span></span>
+            </label>
             <select
               id="lca-sp-status"
               className="auth-input"
               value={statusId}
               onChange={(e) => setStatusId(e.target.value)}
+              required
             >
               <option value="">Select status</option>
               {statusOptions.map((opt) => (
@@ -1113,12 +1138,26 @@ export default function SupplierPurchaseSection({
               <select
                 id="lca-items-currency"
                 className="auth-input"
-                style={{ minWidth: "180px", padding: "0.35rem 0.6rem" }}
+                style={{
+                  minWidth: "180px",
+                  padding: "0.35rem 0.6rem",
+                  ...(currencyError
+                    ? {
+                        border: "2px solid #ef4444",
+                        boxShadow: "0 0 0 3px rgba(239, 68, 68, 0.18)",
+                        backgroundColor: "#fef2f2",
+                      }
+                    : {}),
+                }}
                 value={foreignCurrencyId || ""}
-                onChange={(e) => onForeignCurrencyChange && onForeignCurrencyChange(e.target.value)}
+                onChange={(e) => {
+                  setItemsStatus("");
+                  setCurrencyError(false);
+                  onForeignCurrencyChange && onForeignCurrencyChange(e.target.value);
+                }}
               >
                 <option value="">Select currency</option>
-                {currencyOptions.map((o) => (
+                {resolvedCurrencyOptions.map((o) => (
                   <option key={o.value} value={o.value}>
                     {o.label}
                   </option>
@@ -1133,6 +1172,13 @@ export default function SupplierPurchaseSection({
                   setItemsStatus("Please save Supplier & Purchase Details first.");
                   return;
                 }
+                if (!foreignCurrencyId) {
+                  setCurrencyError(true);
+                  setItemsStatus("Please select Currency before adding items.");
+                  document.getElementById("lca-items-currency")?.focus();
+                  return;
+                }
+                setCurrencyError(false);
                 setItemToEdit(null);
                 setShowItemModal(true);
               }}

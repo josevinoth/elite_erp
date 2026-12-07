@@ -312,9 +312,15 @@ def _save_lce_items(estimate, items_payload):
         if lce_cost == Decimal("0") and calculated_lce_cost > Decimal("0"):
             lce_cost = calculated_lce_cost
 
+        raw_vendor_id = row.get("vendor_id")
+        vendor_id = int(raw_vendor_id) if str(raw_vendor_id or "").strip().isdigit() else None
+        reference_val = normalize_text(row.get("reference", ""))
+
         item_row = LCEEstimateItem(
             lce_estimate=estimate,
             item_code=master_item,
+            vendor_id=vendor_id,
+            reference=reference_val,
             item_category=getattr(master_item.item_category, "name", "") if master_item.item_category else "",
             item_name=master_item.item_name,
             min_cost=min_cost,
@@ -494,7 +500,7 @@ def _serialize(obj):
     settled_total = sum((Decimal(str(row.value or 0)) for row in settlements), Decimal("0"))
     pending_total = ex_works_total - settled_total
     estimate_items = list(
-        obj.items.select_related("item_code", "item_code__item_category").all()
+        obj.items.select_related("item_code", "item_code__item_category", "vendor").all()
     )
     master_ids = [it.item_code_id for it in estimate_items if it.item_code_id]
     purchase_costs_by_master = {}
@@ -523,6 +529,9 @@ def _serialize(obj):
         serialized_items.append({
             "id": it.id,
             "item_code_id": it.item_code_id,
+            "vendor_id": it.vendor_id,
+            "vendor_name": it.vendor.name if getattr(it, "vendor", None) else "",
+            "reference": getattr(it, "reference", "") or "",
             "item_code": it.item_code.item_code if it.item_code else "",
             "item_name": it.item_name or (it.item_code.item_name if it.item_code else ""),
             "item_category": it.item_category or (getattr(it.item_code.item_category, "name", "") if it.item_code and it.item_code.item_category else ""),
@@ -660,9 +669,15 @@ def lce_estimate_meta_api_view(request):
         sp_num = f"SPV{sp.pk:04d}"
         label = f"{sp_num} | Invoice: {invoice}" if invoice else sp_num
         stock_purchases.append({"id": sp.id, "label": label, "invoice_number": invoice, "purchase_number": sp_num})
+    from ..sub_models.vendor import Vendor
+    vendors = [
+        {"id": v.id, "vendor_name": v.name, "name": v.name}
+        for v in Vendor.objects.order_by("name")
+    ]
     return JsonResponse({
         "charge_types": charge_types,
         "currencies": currencies,
+        "vendors": vendors,
         "item_master_options": item_master_options,
         "linked_lce_items": linked_lce_items,
         "stock_purchases": stock_purchases,

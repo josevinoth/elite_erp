@@ -131,9 +131,9 @@ const ROUTE_BREADCRUMB_RULES = [
   },
   { pattern: "/stock-purchase/place-order", crumbs: () => [{ label: "Stocks" }, { label: "Procurement Orders" }] },
   { pattern: "/items-to-order", crumbs: () => [{ label: "Stocks" }, { label: "Items to Order" }] },
-  { pattern: "/stock-retrieval", crumbs: () => [{ label: "Stocks" }, { label: "Stock Retrieval" }] },
-  { pattern: "/stock-acceptance", crumbs: () => [{ label: "Stocks" }, { label: "Stock Acceptance" }] },
-  { pattern: "/stock-return", crumbs: () => [{ label: "Stocks" }, { label: "Stock Return" }] },
+  { pattern: "/stock-retrieval", crumbs: () => [{ label: "Stocks" }, { label: "Item Retrieval" }] },
+  { pattern: "/stock-acceptance", crumbs: () => [{ label: "Stocks" }, { label: "Item Acceptance" }] },
+  { pattern: "/stock-return", crumbs: () => [{ label: "Stocks" }, { label: "Item Return" }] },
 
   // Other top-level modules
   { pattern: "/cdc-team-expence", crumbs: () => [{ label: "CDC Team Expence" }] },
