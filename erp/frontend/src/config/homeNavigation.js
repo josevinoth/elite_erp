@@ -42,11 +42,6 @@ export const homeNavItems = [
         icon: "quotation",
       },
       {
-        label: "Stock Planning",
-        to: "/stock-planning",
-        icon: "stockPlanning",
-      },
-      {
         label: "Project Templates",
         to: "/project-templates",
         icon: "projectTemplates",
@@ -123,7 +118,19 @@ export const homeNavItems = [
     icon: "cdcExpense",
     cdcOnly: true,
   },
-  { label: "Task", to: "/task", icon: "task" },
+  {
+    label: "Task",
+    to: "/task",
+    icon: "task",
+    navigateAndExpand: true,
+    children: [
+      {
+        label: "Task List",
+        to: "/task/list",
+        icon: "task",
+      },
+    ],
+  },
   { label: "Timesheet", to: "/timesheet", icon: "timesheet" },
   { label: "CutSheet Optimiser", to: "/cut-sheet-optimiser", icon: "cutSheet" },
 ];

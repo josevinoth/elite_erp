@@ -62,7 +62,6 @@ const iconMap = {
   layoutDrawingApproval: BsFileEarmarkTextFill,
   pendingApprovals: BsPersonCheck,
   userRegistration: BsPersonPlusFill,
-  stockPlanning: BsBarChartFill,
   projectCosting: BsCashCoin,
   projectTemplates: BsGrid3X3GapFill,
   lce: BsCalculatorFill,
@@ -118,7 +117,8 @@ function HomeSideNav({ badges = {}, isAdmin = false, isCdcTeam = false, isSuperA
       visibleItems.forEach((item) => {
         if (!item.children?.length) return;
         const hasActiveChild = item.children.some((child) => pathMatches(child.to, location.pathname));
-        if (hasActiveChild) {
+        const matchesParent = item.navigateAndExpand && pathMatches(item.to, location.pathname);
+        if (hasActiveChild || matchesParent) {
           next[item.label] = true;
         }
       });
@@ -175,6 +175,12 @@ function HomeSideNav({ badges = {}, isAdmin = false, isCdcTeam = false, isSuperA
               ) : (
                 <NavLink
                   to={item.to}
+                  end={Boolean(item.navigateAndExpand)}
+                  onClick={() => {
+                    if (hasChildren && item.navigateAndExpand) {
+                      setExpandedGroups((prev) => ({ ...prev, [item.label]: true }));
+                    }
+                  }}
                   className={({ isActive }) =>
                     `home-sidenav__link${isActive ? " home-sidenav__link--active" : ""}`
                   }
@@ -184,10 +190,15 @@ function HomeSideNav({ badges = {}, isAdmin = false, isCdcTeam = false, isSuperA
                   {itemBadge ? (
                     <span className="pending-badge pending-badge--nav">{itemBadge}</span>
                   ) : null}
+                  {hasChildren && item.navigateAndExpand ? (
+                    <span className="home-sidenav__toggle-icon" aria-hidden="true">
+                      {isExpanded ? <BsChevronDown /> : <BsChevronRight />}
+                    </span>
+                  ) : null}
                 </NavLink>
               )}
 
-              {item.children && (!item.disableParentNavigation || isExpanded) ? (
+              {item.children && (!(item.disableParentNavigation || item.navigateAndExpand) || isExpanded) ? (
                 <div className="home-sidenav__children" id={`nav-group-${item.icon || item.label}`}>
                   {item.children.map((subItem) => {
                     const subBadge = subItem.badgeKey && badges[subItem.badgeKey] > 0
