@@ -31,6 +31,7 @@ import StockRetrievalPage from "./pages/StockRetrievalPage";
 import StockAcceptancePage from "./pages/StockAcceptancePage";
 import StockReturnPage from "./pages/StockReturnPage";
 import StocksListPage from "./pages/StocksListPage";
+import TaskDashboardPage from "./pages/TaskDashboardPage";
 import TaskPage from "./pages/TaskPage";
 import TimesheetPage from "./pages/TimesheetPage";
 import UsersManagementPage from "./pages/UsersManagementPage";
@@ -193,6 +194,8 @@ function App() {
                         <Route path="/stock-manufacture" element={secureRoute(<StockManufacturePage/>)}/>
                         <Route path="/cdc-team-expence" element={cdcTeamRoute(<CdcTeamExpencePage/>)}/>
                         <Route path="/task"
+                               element={secureRoute(<HomeLayout currentUser={currentUser}><TaskDashboardPage/></HomeLayout>)}/>
+                        <Route path="/task/list"
                                element={secureRoute(<TaskPage onNotificationsChanged={triggerNotificationRefresh}/>)}/>
                         <Route path="/timesheet" element={secureRoute(<TimesheetPage/>)}/>
 

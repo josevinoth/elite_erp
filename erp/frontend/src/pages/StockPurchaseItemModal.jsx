@@ -29,7 +29,7 @@ const EMPTY_FORM = {
     quantity: "",
     unit_price: "",
     total_price: "0.00",
-    tax: "5",
+    tax: "0",
     total_after_tax: "0.00",
     grn_number: "",
 };
@@ -56,8 +56,8 @@ function StockPurchaseItemModal({
 
         if (itemToEdit) {
             const tp = itemToEdit.total_price || toCurrency(toNumber(itemToEdit.quantity) * toNumber(itemToEdit.unit_price));
-            const taxVal = itemToEdit.tax !== undefined && itemToEdit.tax !== null && itemToEdit.tax !== "" ? itemToEdit.tax : "5";
-            const tat = itemToEdit.total_after_tax || computeRowTotalAfterTax(tp, taxVal);
+            const taxVal = "0";
+            const tat = tp;
 
             setForm({
                 po_item_id: itemToEdit.po_item_id || null,
@@ -189,10 +189,6 @@ function StockPurchaseItemModal({
             setFormError("Unit Price is mandatory and must be 0 or greater.");
             return;
         }
-        if (form.tax === "" || form.tax === null || toNumber(form.tax) < 0) {
-            setFormError("Tax (%) is mandatory and must be 0 or greater.");
-            return;
-        }
 
         // Check for duplicates in existingItems (excluding currently edited item)
         const currentTargetId = itemToEdit?.rowId;
@@ -230,8 +226,8 @@ function StockPurchaseItemModal({
             quantity: String(form.quantity),
             unit_price: String(form.unit_price),
             total_price: form.total_price,
-            tax: String(form.tax),
-            total_after_tax: form.total_after_tax,
+            tax: "0",
+            total_after_tax: form.total_price,
             lce_estimate_id: itemToEdit?.lce_estimate_id || null,
             po_item_id: itemToEdit?.po_item_id || form.po_item_id || null,
             po_order_qty: itemToEdit?.po_order_qty || form.po_order_qty || "",
@@ -422,42 +418,6 @@ function StockPurchaseItemModal({
                                         readOnly
                                         disabled
                                         title="Auto-calculated: Quantity × Unit Price"
-                                    />
-                                </div>
-                            </div>
-
-                            {/* Tax (%) */}
-                            <div className="modal-field-row">
-                                <label className="modal-field-row__label">
-                                    Tax (%) <span style={{ color: "#ef4444" }}>*</span>
-                                </label>
-                                <div className="modal-field-row__control">
-                                    <input
-                                        type="number"
-                                        step="any"
-                                        min="0"
-                                        className="auth-input"
-                                        value={form.tax}
-                                        onChange={(e) => handleNumericChange("tax", e.target.value)}
-                                        placeholder="5"
-                                        required
-                                    />
-                                </div>
-                            </div>
-
-                            {/* Total After Tax (Auto) */}
-                            <div className="modal-field-row">
-                                <label className="modal-field-row__label">
-                                    Total After Tax
-                                </label>
-                                <div className="modal-field-row__control">
-                                    <input
-                                        type="text"
-                                        className="auth-input auth-input--readonly"
-                                        value={form.total_after_tax}
-                                        readOnly
-                                        disabled
-                                        title="Auto-calculated: Total Price + (Total Price × Tax%)"
                                     />
                                 </div>
                             </div>

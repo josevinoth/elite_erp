@@ -35,7 +35,6 @@ const ROUTE_BREADCRUMB_RULES = [
     crumbs: () => [{ label: "Projects" }, { label: "Layout Drawing Approval" }],
   },
   { pattern: "/projects/quotation", crumbs: () => [{ label: "Projects" }, { label: "Quotation" }] },
-  { pattern: "/stock-planning", crumbs: () => [{ label: "Projects" }, { label: "Stock Planning" }] },
   { pattern: "/projects/project-costing", crumbs: () => [{ label: "Projects" }, { label: "Project Costing" }] },
   { pattern: "/project-templates", crumbs: () => [{ label: "Projects" }, { label: "Project Templates" }] },
   { pattern: "/projects/requirements", crumbs: () => [{ label: "Projects" }, { label: "Requirements" }] },
@@ -137,7 +136,8 @@ const ROUTE_BREADCRUMB_RULES = [
 
   // Other top-level modules
   { pattern: "/cdc-team-expence", crumbs: () => [{ label: "CDC Team Expence" }] },
-  { pattern: "/task", crumbs: () => [{ label: "Task" }] },
+  { pattern: "/task/list", crumbs: () => [{ label: "Task", to: "/task" }, { label: "Task List" }] },
+  { pattern: "/task", crumbs: () => [{ label: "Task Dashboard" }] },
   { pattern: "/timesheet", crumbs: () => [{ label: "Timesheet" }] },
   { pattern: "/projects/cutsheet-optimiser", crumbs: () => [{ label: "CutSheet Optimiser" }] },
   { pattern: "/cut-sheet-optimiser", crumbs: () => [{ label: "CutSheet Optimiser" }] },

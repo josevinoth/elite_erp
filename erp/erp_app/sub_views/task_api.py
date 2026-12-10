@@ -879,3 +879,295 @@ def task_detail_api_view(request, pk):
     obj.updated_by = request.user
     obj.save()
     return JsonResponse({"success": True, "task": _serialize(obj)})
+
+
+def _is_super_admin_user(user):
+    if user.is_superuser:
+        return True
+    group_names = {g.name.strip().lower() for g in user.groups.all()}
+    return "super admin" in group_names
+
+
+@require_GET
+def task_dashboard_api_view(request):
+    na = _ensure_authenticated(request)
+    if na:
+        return na
+
+    from django.utils import timezone
+
+    is_super_admin = _is_super_admin_user(request.user)
+    requested_user_id = str(request.GET.get("user_id") or "").strip()
+    date_from = _to_date(request.GET.get("date_from"))
+    date_to = _to_date(request.GET.get("date_to"))
+
+    if is_super_admin:
+        if requested_user_id and requested_user_id.lower() != "all" and requested_user_id.isdigit():
+            selected_user_id = requested_user_id
+        else:
+            selected_user_id = "all"
+    else:
+        selected_user_id = str(request.user.id)
+
+    base_qs = (
+        Task.objects.select_related(
+            "project", "activity", "task_status", "drawn_by", "approved_by", "project_owner"
+        )
+        .filter(drawn_by__is_active=True)
+        .exclude(
+            Q(activity__name__iexact="leave")
+            | Q(project_id_name__icontains="leave")
+            | Q(project__project_id__iexact="leave")
+            | Q(activity__name__icontains="holiday")
+            | Q(project_id_name__icontains="holiday")
+            | Q(project__project_id__icontains="holiday")
+        )
+    )
+
+    user_model = get_user_model()
+    if is_super_admin:
+        team_members = [
+            {"id": str(u.id), "username": u.username}
+            for u in user_model.objects.filter(is_active=True).order_by("username")
+        ]
+    else:
+        team_members = [{"id": str(request.user.id), "username": request.user.username}]
+
+    scoped_qs = base_qs
+    if selected_user_id != "all":
+        scoped_qs = scoped_qs.filter(drawn_by_id=int(selected_user_id))
+
+    today = timezone.localdate()
+    d_1d = today - datetime.timedelta(days=1)
+    d_1w = today - datetime.timedelta(days=7)
+    d_1m = today - datetime.timedelta(days=30)
+    d_1y = today - datetime.timedelta(days=365)
+
+    # Prepare last 12 calendar months labels (oldest -> newest)
+    month_buckets = []
+    cur_y, cur_m = today.year, today.month
+    for _ in range(12):
+        month_buckets.append((cur_y, cur_m))
+        cur_m -= 1
+        if cur_m == 0:
+            cur_m = 12
+            cur_y -= 1
+    month_buckets.reverse()
+    month_map = {
+        (y, m): {
+            "month": datetime.date(y, m, 1).strftime("%b %y"),
+            "completed": 0,
+            "working": 0,
+            "future": 0,
+        }
+        for (y, m) in month_buckets
+    }
+
+    kpi = {
+        "total_tasks": 0,
+        "currently_working": 0,
+        "done_1d": 0,
+        "done_1w": 0,
+        "done_1m": 0,
+        "done_1y": 0,
+        "done_all": 0,
+        "future_tasks": 0,
+        "hold_tasks": 0,
+        "completed_days": 0.0,
+        "productivity_index": 0.0,
+        "completion_rate": 0.0,
+        "on_time_rate": 0.0,
+    }
+    on_time_eligible = 0
+    on_time_met = 0
+    status_counts = {}
+    activity_map = {}
+    member_map = {}
+    serialized_tasks = []
+
+    for t in scoped_qs.order_by("-start_date", "-id"):
+        status_name = (t.task_status.name if t.task_status_id and t.task_status else "") or "Unspecified"
+        status_lower = status_name.strip().lower()
+        activity_name = (t.activity.name if t.activity_id and t.activity else "") or "General"
+        drawn_name = t.drawn_by.username if t.drawn_by_id and t.drawn_by else "Unassigned"
+        drawn_id_str = str(t.drawn_by_id) if t.drawn_by_id else ""
+
+        done_date = t.approved_date or t.end_date or t.start_date or (t.updated_at.date() if t.updated_at else None)
+        ref_date = done_date if status_lower == "completed" else (t.start_date or t.end_date or (t.created_at.date() if t.created_at else None))
+
+        if date_from and (not ref_date or ref_date < date_from):
+            continue
+        if date_to and (not ref_date or ref_date > date_to):
+            continue
+
+        if status_lower == "completed":
+            bucket = "completed"
+        elif status_lower == "yet to start" or (t.start_date and t.start_date > today):
+            bucket = "future"
+        elif status_lower in ("work in progress", "waiting for approval"):
+            bucket = "working"
+        elif status_lower == "hold":
+            bucket = "hold"
+        else:
+            bucket = "other"
+
+        task_days = max(float(t.no_of_days or 0), 0.0)
+        is_on_time = None
+        if bucket == "completed" and t.end_date and t.approved_date:
+            is_on_time = t.approved_date <= t.end_date
+            on_time_eligible += 1
+            if is_on_time:
+                on_time_met += 1
+
+        kpi["total_tasks"] += 1
+        if bucket == "working":
+            kpi["currently_working"] += 1
+        elif bucket == "future":
+            kpi["future_tasks"] += 1
+        elif bucket == "hold":
+            kpi["hold_tasks"] += 1
+        elif bucket == "completed":
+            kpi["done_all"] += 1
+            kpi["completed_days"] += task_days
+            if done_date and done_date <= today:
+                if done_date >= d_1d:
+                    kpi["done_1d"] += 1
+                if done_date >= d_1w:
+                    kpi["done_1w"] += 1
+                if done_date >= d_1m:
+                    kpi["done_1m"] += 1
+                if done_date >= d_1y:
+                    kpi["done_1y"] += 1
+
+        status_counts[status_name] = status_counts.get(status_name, 0) + 1
+
+        if ref_date and (ref_date.year, ref_date.month) in month_map:
+            if bucket == "completed":
+                month_map[(ref_date.year, ref_date.month)]["completed"] += 1
+            elif bucket == "working":
+                month_map[(ref_date.year, ref_date.month)]["working"] += 1
+            elif bucket == "future":
+                month_map[(ref_date.year, ref_date.month)]["future"] += 1
+
+        act_entry = activity_map.setdefault(
+            activity_name,
+            {"activity": activity_name, "completed": 0, "working": 0, "future": 0, "hold": 0, "total": 0},
+        )
+        act_entry["total"] += 1
+        if bucket in ("completed", "working", "future", "hold"):
+            act_entry[bucket] += 1
+
+        mem_key = drawn_id_str or "unassigned"
+        mem_entry = member_map.setdefault(
+            mem_key,
+            {
+                "user_id": drawn_id_str,
+                "username": drawn_name,
+                "working": 0,
+                "done_1d": 0,
+                "done_1w": 0,
+                "done_1m": 0,
+                "done_1y": 0,
+                "done_all": 0,
+                "future": 0,
+                "total": 0,
+                "completed_days": 0.0,
+                "on_time_eligible": 0,
+                "on_time_met": 0,
+                "productivity_index": 0.0,
+            },
+        )
+        mem_entry["total"] += 1
+        if bucket == "working":
+            mem_entry["working"] += 1
+        elif bucket == "future":
+            mem_entry["future"] += 1
+        elif bucket == "completed":
+            mem_entry["done_all"] += 1
+            mem_entry["completed_days"] += task_days
+            if is_on_time is not None:
+                mem_entry["on_time_eligible"] += 1
+                if is_on_time:
+                    mem_entry["on_time_met"] += 1
+            if done_date and done_date <= today:
+                if done_date >= d_1d:
+                    mem_entry["done_1d"] += 1
+                if done_date >= d_1w:
+                    mem_entry["done_1w"] += 1
+                if done_date >= d_1m:
+                    mem_entry["done_1m"] += 1
+                if done_date >= d_1y:
+                    mem_entry["done_1y"] += 1
+
+        serialized_tasks.append(
+            {
+                "id": t.id,
+                "project_id_name": t.project_id_name or (f"{t.project.project_id}_{t.project.project_name}" if t.project_id else "-"),
+                "activity": activity_name,
+                "revision": t.revision or "",
+                "start_date": t.start_date.isoformat() if t.start_date else "",
+                "end_date": t.end_date.isoformat() if t.end_date else "",
+                "approved_date": t.approved_date.isoformat() if t.approved_date else "",
+                "effective_done_date": done_date.isoformat() if done_date else "",
+                "no_of_days": str(t.no_of_days or 0),
+                "task_status": status_name,
+                "bucket": bucket,
+                "drawn_by": drawn_name,
+                "drawn_by_id": drawn_id_str,
+                "approved_by": t.approved_by.username if t.approved_by_id and t.approved_by else "",
+                "project_owner": t.project_owner.username if t.project_owner_id and t.project_owner else "",
+                "remarks": t.remarks or "",
+            }
+        )
+
+    non_future_total = max(kpi["total_tasks"] - kpi["future_tasks"], 0)
+    completion_rate = (kpi["done_all"] / non_future_total * 100.0) if non_future_total else 0.0
+    on_time_rate = (on_time_met / on_time_eligible * 100.0) if on_time_eligible else completion_rate
+    productivity_index = (0.7 * completion_rate + 0.3 * on_time_rate) if non_future_total else 0.0
+
+    kpi["completed_days"] = round(kpi["completed_days"], 1)
+    kpi["completion_rate"] = round(completion_rate, 1)
+    kpi["on_time_rate"] = round(on_time_rate, 1)
+    kpi["productivity_index"] = round(productivity_index, 1)
+
+    for mem in member_map.values():
+        m_non_future = max(mem["total"] - mem["future"], 0)
+        m_comp = (mem["done_all"] / m_non_future * 100.0) if m_non_future else 0.0
+        m_ontime = (
+            mem["on_time_met"] / mem["on_time_eligible"] * 100.0
+            if mem["on_time_eligible"]
+            else m_comp
+        )
+        mem["completed_days"] = round(mem["completed_days"], 1)
+        mem["productivity_index"] = round(0.7 * m_comp + 0.3 * m_ontime, 1) if m_non_future else 0.0
+
+    done_periods = [
+        {"period": "1 Day", "count": kpi["done_1d"]},
+        {"period": "1 Week", "count": kpi["done_1w"]},
+        {"period": "1 Month", "count": kpi["done_1m"]},
+        {"period": "1 Year", "count": kpi["done_1y"]},
+    ]
+    status_breakdown = [
+        {"name": name, "value": count}
+        for name, count in sorted(status_counts.items(), key=lambda x: -x[1])
+    ]
+    activity_breakdown = sorted(activity_map.values(), key=lambda x: -x["total"])[:10]
+    team_leaderboard = sorted(member_map.values(), key=lambda x: (-x["working"], -x["done_1m"], x["username"]))
+
+    return JsonResponse(
+        {
+            "as_of_date": today.isoformat(),
+            "can_view_all": is_super_admin,
+            "selected_user_id": selected_user_id,
+            "team_members": team_members,
+            "kpi": kpi,
+            "charts": {
+                "done_periods": done_periods,
+                "monthly_trend": [month_map[k] for k in month_buckets],
+                "status_breakdown": status_breakdown,
+                "activity_breakdown": activity_breakdown,
+                "team_leaderboard": team_leaderboard,
+            },
+            "tasks": serialized_tasks,
+        }
+    )

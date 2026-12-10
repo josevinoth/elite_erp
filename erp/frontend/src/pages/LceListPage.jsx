@@ -4,6 +4,10 @@ import { deleteLceEstimateById, listLceEstimates } from "../services/crudApi";
 
 const COLUMNS = [
   { key: "lce_id", label: "LCE ID", align: "center", headerAlign: "center" },
+  { key: "vendor_name", label: "Supplier / Vendor", align: "left", headerAlign: "left" },
+  { key: "reference", label: "Quote / Reference", align: "center", headerAlign: "center" },
+  { key: "currency_code", label: "Currency", align: "center", headerAlign: "center" },
+  { key: "items_count", label: "Items", align: "center", headerAlign: "center" },
   { key: "total_supplier_price", label: "Supplier Price", align: "center", headerAlign: "center" },
   { key: "total_supplier_price_omr", label: "Supplier Price (OMR)", align: "center", headerAlign: "center" },
   { key: "total", label: "Total", align: "center", headerAlign: "center" },

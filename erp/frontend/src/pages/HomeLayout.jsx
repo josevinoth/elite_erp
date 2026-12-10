@@ -22,12 +22,11 @@ import {
 } from "react-icons/bs";
 import HomeSideNav from "../components/HomeSideNav";
 import { listPendingRegistrations } from "../services/authApi";
-import { listLayoutDrawingApprovals, listStockPlanningItems, listItemsToOrder } from "../services/crudApi";
+import { listLayoutDrawingApprovals, listItemsToOrder } from "../services/crudApi";
 
-function HomeLayout({ currentUser }) {
+function HomeLayout({ currentUser, children = null }) {
   const [pendingCount, setPendingCount] = useState(0);
   const [layoutApprovalCount, setLayoutApprovalCount] = useState(0);
-  const [stockPlanningCount, setStockPlanningCount] = useState(0);
   const [itemsToOrderCount, setItemsToOrderCount] = useState(0);
   const roleName = String(currentUser?.role || "").toLowerCase();
   const teamName = String(currentUser?.team || "").toLowerCase();
@@ -55,16 +54,6 @@ function HomeLayout({ currentUser }) {
       .then((data) => setPendingCount(data.count || 0))
       .catch(() => {});
   }, [isAdmin]);
-
-  useEffect(() => {
-    listStockPlanningItems()
-      .then((data) => {
-        setStockPlanningCount(Array.isArray(data.items) ? data.items.length : 0);
-      })
-      .catch(() => {
-        setStockPlanningCount(0);
-      });
-  }, []);
 
   useEffect(() => {
     listItemsToOrder()
@@ -105,14 +94,6 @@ function HomeLayout({ currentUser }) {
       icon: BsClipboardData,
       badge: layoutApprovalCount,
       theme: "violet",
-    },
-    {
-      title: "Stock Planning",
-      stat: stockPlanningCount > 0 ? `${stockPlanningCount} items to plan` : "No pending planning items",
-      to: "/stock-planning",
-      icon: BsKanbanFill,
-      badge: stockPlanningCount,
-      theme: "amber",
     },
     { title: "Suppliers", stat: "Supplier directory", to: "/vendors", icon: BsBuildingFill, theme: "rose" },
     { title: "Customer Master", stat: "Customer directory", to: "/customers", icon: BsPersonBadge, theme: "blue" },
@@ -178,6 +159,7 @@ function HomeLayout({ currentUser }) {
     <section className="home-layout">
       <HomeSideNav badges={{ pendingCount }} isAdmin={isAdmin} isCdcTeam={isCdcTeam} isSuperAdmin={isSuperAdmin} />
       <main className="home-main">
+        {children || (
         <div className="dashboard-grid">
           {dashboardCards.map((card) => {
             const cardBody = (
@@ -224,6 +206,7 @@ function HomeLayout({ currentUser }) {
             );
           })}
         </div>
+        )}
       </main>
     </section>
   );

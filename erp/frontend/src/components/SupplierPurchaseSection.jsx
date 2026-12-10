@@ -1198,8 +1198,8 @@ export default function SupplierPurchaseSection({
                 <th>GRN No.</th>
                 <th>UOM</th>
                 {selectedPoId ? <th style={{ textAlign: "right" }}>Qty Ordered</th> : null}
-                <th style={{ width: "100px", textAlign: "right" }}>Qty Received *</th>
-                <th style={{ width: "115px", textAlign: "right" }}>Unit Price ({selectedForeignCurrencyCode}) *</th>
+                <th style={{ minWidth: "120px", textAlign: "right", whiteSpace: "nowrap" }}>Qty Received *</th>
+                <th style={{ minWidth: "155px", textAlign: "right", whiteSpace: "nowrap" }}>Unit Price ({selectedForeignCurrencyCode}) *</th>
                 <th style={{ width: "80px", textAlign: "right" }}>Tax (%)</th>
                 <th style={{ textAlign: "right" }}>Total Price</th>
                 <th style={{ textAlign: "right" }}>Total After Tax</th>
