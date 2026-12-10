@@ -2,7 +2,12 @@
 name: Test AWS Windows Runner
 
 on:
-  workflow_dispatch:
+  push:
+    branches:
+      - dev_jose_ag
+
+permissions:
+  contents: read
 
 jobs:
   test-runner:
