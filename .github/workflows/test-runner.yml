@@ -4,7 +4,7 @@ name: Test AWS Windows Runner
 on:
   push:
     branches:
-      - dev_jose_ag
+      - dev
 
 permissions:
   contents: read

@@ -61,3 +61,8 @@ htmlcov/
 
 # ── package-lock (optional – keep if you want reproducible installs) ─
 # erp/frontend/package-lock.json
+# Vite generated cache
+.vite/
+
+# Database SQL backups
+/erp/erp_app/sub_db/*.sql
