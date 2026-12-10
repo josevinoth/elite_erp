@@ -1570,7 +1570,32 @@ function LCEAddPage() {
                   </span>
                 )}
               </div>
-              <div onClick={(e) => e.stopPropagation()}>
+              <div
+                onClick={(e) => e.stopPropagation()}
+                style={{ display: "flex", alignItems: "center", gap: "0.65rem", flexWrap: "wrap" }}
+              >
+                <div style={{ display: "inline-flex", alignItems: "center", gap: "0.45rem" }}>
+                  <label
+                    htmlFor="lce-items-currency-select"
+                    style={{ fontSize: "0.8rem", fontWeight: 600, color: "#e2e8f0", margin: 0, whiteSpace: "nowrap" }}
+                  >
+                    Currency:
+                  </label>
+                  <select
+                    id="lce-items-currency-select"
+                    className="form-control"
+                    style={{ minWidth: "185px", height: "34px", padding: "0.2rem 0.5rem", fontSize: "0.84rem" }}
+                    value={form["foreign_currency_id"] || ""}
+                    onChange={(e) => handleChange("foreign_currency_id", e.target.value)}
+                  >
+                    <option value="">Select currency</option>
+                    {currencyOptions.map((o) => (
+                      <option key={o.value} value={o.value}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
                 <button
                   type="button"
                   className="crud-add-btn"
@@ -1663,7 +1688,7 @@ function LCEAddPage() {
                               onClick={() => handleItemSort("actual_cost")}
                               style={{ justifyContent: "space-between", width: "100%" }}
                             >
-                              <span>Actual Cost</span>
+                              <span>Actual Cost ({selectedForeignCurrencyCode})</span>
                               <span className="users-table__sort-icon">
                                 {itemSort.key === "actual_cost" ? (itemSort.direction === "asc" ? "▲" : "▼") : "↕"}
                               </span>
@@ -1689,7 +1714,7 @@ function LCEAddPage() {
                               onClick={() => handleItemSort("total_cost")}
                               style={{ justifyContent: "space-between", width: "100%" }}
                             >
-                              <span>Total Cost</span>
+                              <span>Total Cost ({selectedForeignCurrencyCode})</span>
                               <span className="users-table__sort-icon">
                                 {itemSort.key === "total_cost" ? (itemSort.direction === "asc" ? "▲" : "▼") : "↕"}
                               </span>

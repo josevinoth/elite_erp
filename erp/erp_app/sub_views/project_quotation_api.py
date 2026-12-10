@@ -1053,17 +1053,6 @@ def project_quotation_item_detail_api_view(request, pk):
 
 
 @api_view(["GET"])
-def stock_planning_api_view(request):
-    not_allowed = _ensure_authenticated(request)
-    if not_allowed:
-        return not_allowed
-
-    project_id = request.GET.get("project_id")
-    payload = ProjectQuotationSummaryView(request).list_payload(project_id=project_id)
-    return Response(payload, status=status.HTTP_200_OK)
-
-
-@api_view(["GET"])
 def download_quotation_items_import_template_api_view(request):
     not_allowed = _ensure_authenticated(request)
     if not_allowed:

@@ -1,0 +1,41 @@
+
+name: Test AWS Windows Runner
+
+on:
+  push:
+    branches:
+      - dev_jose_ag
+
+permissions:
+  contents: read
+
+jobs:
+  test-runner:
+    runs-on: [self-hosted, Windows, X64, elite-erp]
+
+    steps:
+      - name: Check server details
+        shell: powershell
+        run: |
+          hostname
+          whoami
+
+      - name: Check installed software
+        shell: powershell
+        run: |
+          git --version
+          python --version
+          node --version
+          npm.cmd --version
+
+      - name: Verify application folder
+        shell: powershell
+        run: |
+          $path = "C:\Users\Administrator\Documents\antigravity_projects\elite_erp"
+
+          if (Test-Path $path) {
+              Write-Host "Application folder accessible"
+              Get-ChildItem $path | Select-Object Name
+          } else {
+              throw "Application folder not accessible"
+          }

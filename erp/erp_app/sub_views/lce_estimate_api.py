@@ -617,14 +617,28 @@ def _clean_user_display(val):
 
 
 def _serialize_list_row(obj):
+    items = list(obj.items.all()) if hasattr(obj, "items") else []
+    vendor_names = []
+    references = []
+    for item in items:
+        v_name = (item.vendor.name if getattr(item, "vendor_id", None) and item.vendor else "").strip()
+        if v_name and v_name not in vendor_names:
+            vendor_names.append(v_name)
+        ref = (getattr(item, "reference", "") or "").strip()
+        if ref and ref not in references:
+            references.append(ref)
+
     return {
         "id": obj.id,
         "lce_id": f"LCE_{obj.id:03d}",
+        "vendor_name": ", ".join(vendor_names) if vendor_names else "-",
+        "reference": ", ".join(references) if references else "-",
+        "currency_code": obj.foreign_currency.currency_code if obj.foreign_currency_id and obj.foreign_currency else "-",
+        "items_count": len(items),
         "total_supplier_price": str(obj.total_supplier_price),
         "total_supplier_price_omr": str(obj.total_supplier_price_omr),
         "total": str(obj.total),
-        "updated_by": _clean_user_display(obj.created_by),
-        "updated_by": obj.created_by or "",
+        "updated_by": _clean_user_display(obj.created_by) or obj.created_by or "",
         "updated_at": obj.updated_at.isoformat() if obj.updated_at else "",
         "updated_on": obj.updated_at.strftime("%Y-%m-%d %H:%M:%S") if obj.updated_at else "",
     }
@@ -836,7 +850,11 @@ def list_lce_estimates_api_view(request):
     if not_allowed:
         return not_allowed
 
-    rows = LCEEstimate.objects.order_by("-updated_at", "-id")
+    rows = (
+        LCEEstimate.objects.select_related("foreign_currency")
+        .prefetch_related("items__vendor")
+        .order_by("-updated_at", "-id")
+    )
     return JsonResponse({"lce_estimates": [_serialize_list_row(row) for row in rows]})
 
 

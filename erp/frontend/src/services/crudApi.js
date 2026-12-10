@@ -432,14 +432,6 @@ export async function listCompletedQuotationSummaries(projectId = null) {
   return parseJson(res);
 }
 
-export async function listStockPlanningItems(projectId = null) {
-  const query = projectId !== null && projectId !== undefined && String(projectId).trim()
-    ? `?project_id=${encodeURIComponent(String(projectId).trim())}`
-    : "";
-  const res = await fetch(`/api/quotations/stock-planning/${query}`, { credentials: "include" });
-  return parseJson(res);
-}
-
 export async function listItemsToOrder(projectId = null, stage = null) {
   const params = new URLSearchParams();
   if (projectId) params.append("project_id", String(projectId).trim());
@@ -1522,6 +1514,16 @@ export async function addStockMaintenanceTypeOption(name) {
 // ── Tasks ─────────────────────────────────────────────────
 export async function listTasks() {
   const res = await fetch("/api/tasks/", { credentials: "include" });
+  return parseJson(res);
+}
+
+export async function getTaskDashboard(userId = "", dateFrom = "", dateTo = "") {
+  const params = new URLSearchParams();
+  if (userId) params.set("user_id", String(userId));
+  if (dateFrom) params.set("date_from", String(dateFrom));
+  if (dateTo) params.set("date_to", String(dateTo));
+  const qs = params.toString();
+  const res = await fetch(`/api/tasks/dashboard/${qs ? `?${qs}` : ""}`, { credentials: "include" });
   return parseJson(res);
 }
 
