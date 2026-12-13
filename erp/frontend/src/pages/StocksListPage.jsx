@@ -17,7 +17,7 @@ const TABLE_COLUMNS = [
     width: "320px",
     minWidth: "280px",
   },
-  { key: "purchased_qty", label: "Purchased Qty", align: "right", width: "85px", minWidth: "75px" },
+  { key: "purchased_qty", label: "Physical Qty", align: "right", width: "85px", minWidth: "75px" },
   { key: "consumed_qty", label: "Consumed Qty", align: "right", width: "85px", minWidth: "75px" },
   { key: "balance_qty", label: "Balance Qty", align: "right", width: "80px", minWidth: "70px" },
   { key: "unit_price", label: "Unit Price", align: "right", width: "85px", minWidth: "75px" },

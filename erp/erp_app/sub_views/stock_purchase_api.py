@@ -12,6 +12,8 @@ from ..utils import normalize_text
 
 
 def _safe_related(instance, attr_name):
+    if instance is None:
+        return None
     try:
         return getattr(instance, attr_name)
     except ObjectDoesNotExist:
@@ -1134,6 +1136,7 @@ def create_stock_purchase_api_view(request):
         status_id=int(raw_status) if str(raw_status).isdigit() else None,
     )
 
+    lce_cost_updates = []
     items_payload = p.get("items") or []
     try:
         for row in items_payload:
