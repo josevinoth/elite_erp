@@ -5,7 +5,6 @@ import {
   BsBarChartFill,
   BsBoxSeam,
   BsBoxArrowRight,
-  BsBoxArrowUpRight,
   BsBoxes,
   BsBell,
   BsBuildingFill,
@@ -66,7 +65,6 @@ const iconMap = {
   projectTemplates: BsGrid3X3GapFill,
   lce: BsCalculatorFill,
   lca: BsReceiptCutoff,
-  orders: BsBoxArrowUpRight,
   cutSheet: BsScissors,
 };
 
@@ -85,7 +83,7 @@ function pathMatches(targetPath, currentPathname) {
   return currentPathname.startsWith(`${targetPath}/`);
 }
 
-function HomeSideNav({ badges = {}, isAdmin = false, isCdcTeam = false, isSuperAdmin = false }) {
+function HomeSideNav({ badges = {}, isAdmin = false, isCdcTeam = false, isSuperAdmin = false, canAccessLca = false }) {
   const location = useLocation();
   const [expandedGroups, setExpandedGroups] = useState({});
 
@@ -97,6 +95,7 @@ function HomeSideNav({ badges = {}, isAdmin = false, isCdcTeam = false, isSuperA
             (!item.adminOnly || isAdmin)
             && (!item.cdcOnly || isAdmin || isCdcTeam)
             && (!item.superAdminOnly || isSuperAdmin)
+            && (!item.lcaOnly || canAccessLca)
         )
         .map((item) => ({
           ...item,
@@ -106,9 +105,10 @@ function HomeSideNav({ badges = {}, isAdmin = false, isCdcTeam = false, isSuperA
               (!child.adminOnly || isAdmin)
               && (!child.cdcOnly || isAdmin || isCdcTeam)
               && (!child.superAdminOnly || isSuperAdmin)
+              && (!child.lcaOnly || canAccessLca)
           ),
         })),
-    [isAdmin, isCdcTeam, isSuperAdmin]
+    [isAdmin, isCdcTeam, isSuperAdmin, canAccessLca]
   );
 
   useEffect(() => {

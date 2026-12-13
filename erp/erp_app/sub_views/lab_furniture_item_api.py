@@ -248,6 +248,11 @@ def change_item_code_name_lce_api_view(request, pk):
     if not_allowed:
         return not_allowed
 
+    user_role = getattr(getattr(request.user, "role", None), "role_name", "") or ""
+    is_super_admin = bool(getattr(request.user, "is_superuser", False)) or user_role.strip().lower() == "super admin"
+    if not is_super_admin:
+        return JsonResponse({"message": "Only Super Admins can edit LCE Cost."}, status=403)
+
     obj = LabFurnitureItem.objects.select_related("item_category", "uom", "item_type", "updated_by").filter(pk=pk).first()
     if not obj:
         return JsonResponse({"message": "Item master record not found."}, status=404)

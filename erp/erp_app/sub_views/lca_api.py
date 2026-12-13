@@ -143,6 +143,18 @@ def _ensure_authenticated(request):
     return None
 
 
+def _ensure_lca_access(request):
+    not_auth = _ensure_authenticated(request)
+    if not_auth:
+        return not_auth
+    user = request.user
+    role_name = (getattr(getattr(user, "role", None), "role_name", "") or "").strip().lower()
+    email = (getattr(user, "email", "") or "").strip().lower()
+    if bool(getattr(user, "is_superuser", False)) or role_name == "super admin" or email == "accounts@elitelabfurniture.com":
+        return None
+    return JsonResponse({"message": "Only Super Admins or accounts@elitelabfurniture.com can access LCA."}, status=403)
+
+
 def _read_json(request):
     try:
         return json.loads(request.body.decode("utf-8") or "{}")
@@ -234,8 +246,8 @@ def _replace_balance_settlements(actuals, settlements_payload):
 
 
 DEFAULT_FIELD_VALUES = {
-    "bank_exchange_rate": Decimal("1"),
-    "bank_exchange_rate_balance": Decimal("1"),
+    "bank_exchange_rate": Decimal("0"),
+    "bank_exchange_rate_balance": Decimal("0"),
     "oman_customs_boe_charge_omr": Decimal("15"),
     "rop_customs_inspection_charge": Decimal("20"),
     "unloading_charge_muscat_stores_1": Decimal("20"),
@@ -243,7 +255,15 @@ DEFAULT_FIELD_VALUES = {
 }
 
 
-def _calculate_totals(values):
+def _calculate_totals(values, is_omr=False):
+    if is_omr:
+        values["bank_exchange_rate"] = Decimal("1")
+        values["bank_exchange_rate_balance"] = Decimal("1")
+        values["bank_muscat_charge_advance_payment"] = Decimal("0")
+        values["bank_muscat_charge_balance_payment"] = Decimal("0")
+        values["customs_duty_omr"] = Decimal("0")
+        values["oman_customs_boe_charge_omr"] = Decimal("0")
+        values["rop_customs_inspection_charge"] = Decimal("0")
     values["total_supplier_price"] = (
         values["ex_works_material_cost"]
         + values["packing_charges"]
@@ -256,13 +276,8 @@ def _calculate_totals(values):
 
     values["advance_payment_value_omr"] = values["advance_payment_value"] * values["bank_exchange_rate"]
     values["balance_payment_value"] = values["total_supplier_price"] - values["advance_payment_value"]
-    values["balance_payment_value_omr"] = values["balance_payment_value"] * values.get("bank_exchange_rate_balance", Decimal("1"))
+    values["balance_payment_value_omr"] = values["balance_payment_value"] * values.get("bank_exchange_rate_balance", Decimal("0"))
     values["total_supplier_price_omr"] = values["advance_payment_value_omr"] + values["balance_payment_value_omr"]
-    values["customs_duty_omr"] = (
-        (values["total_supplier_price_omr"] + values["freight_charge"])
-        * Decimal("1.01")
-        * Decimal("0.05")
-    )
 
     values["total"] = (
         values["total_supplier_price_omr"]
@@ -277,6 +292,16 @@ def _calculate_totals(values):
         + values["loading_charge_muscat_stores_delivery"]
     )
     return values
+
+
+def _validate_exchange_rates(values, is_omr=False):
+    if is_omr:
+        return None
+    if values.get("advance_payment_value", Decimal("0")) > Decimal("0") and values.get("bank_exchange_rate", Decimal("0")) <= Decimal("0"):
+        return "Bank Exchange Rate - Advance Payment is required and must be greater than 0 when Advance Payment Value > 0."
+    if values.get("balance_payment_value", Decimal("0")) > Decimal("0") and values.get("bank_exchange_rate_balance", Decimal("0")) <= Decimal("0"):
+        return "Bank Exchange Rate - Balance Payment is required and must be greater than 0 when Balance Payment Value > 0."
+    return None
 
 
 def _serialize(obj):
@@ -448,7 +473,7 @@ def lca_purchase_items_api_view(request, purchase_id):
 @require_POST
 @csrf_protect
 def create_lca_charge_type_option_api_view(request):
-    not_allowed = _ensure_authenticated(request)
+    not_allowed = _ensure_lca_access(request)
     if not_allowed:
         return not_allowed
 
@@ -465,7 +490,7 @@ def create_lca_charge_type_option_api_view(request):
 
 @require_GET
 def list_lca_actuals_api_view(request):
-    not_allowed = _ensure_authenticated(request)
+    not_allowed = _ensure_lca_access(request)
     if not_allowed:
         return not_allowed
 
@@ -711,7 +736,7 @@ def _apply_lca_downstream_updates(actuals, item_ids, apply_cost_updates=True):
 @require_POST
 @csrf_protect
 def check_lca_downstream_api_view(request):
-    not_allowed = _ensure_authenticated(request)
+    not_allowed = _ensure_lca_access(request)
     if not_allowed:
         return not_allowed
 
@@ -728,7 +753,9 @@ def check_lca_downstream_api_view(request):
         )
     if item_ids:
         values["ex_works_material_cost"] = _sum_item_total_price(item_ids)
-    values = _calculate_totals(values)
+    target_currency = _to_currency(payload.get("foreign_currency_id"))
+    is_omr = (getattr(target_currency, "currency_code", "") or "").strip().upper() == "OMR"
+    values = _calculate_totals(values, is_omr=is_omr)
     total_sup = values.get("total_supplier_price") or Decimal("0")
     cost_factor = (values["total"] / total_sup) if total_sup > Decimal("0") else Decimal("0")
     raw_lca_id = payload.get("lca_id")
@@ -741,7 +768,7 @@ def check_lca_downstream_api_view(request):
 @require_POST
 @csrf_protect
 def create_lca_actuals_api_view(request):
-    not_allowed = _ensure_authenticated(request)
+    not_allowed = _ensure_lca_access(request)
     if not_allowed:
         return not_allowed
 
@@ -771,7 +798,16 @@ def create_lca_actuals_api_view(request):
         item_ids = list(StockPurchaseItem.objects.filter(vendor_detail=vendor_detail).values_list("id", flat=True))
     if item_ids:
         values["ex_works_material_cost"] = _sum_item_total_price(item_ids)
-    values = _calculate_totals(values)
+    target_currency = (
+        _to_currency(payload.get("foreign_currency_id"))
+        if "foreign_currency_id" in payload
+        else actuals.foreign_currency
+    )
+    is_omr = (getattr(target_currency, "currency_code", "") or "").strip().upper() == "OMR"
+    values = _calculate_totals(values, is_omr=is_omr)
+    rate_err = _validate_exchange_rates(values, is_omr=is_omr)
+    if rate_err:
+        return JsonResponse({"message": rate_err}, status=400)
     if values["total"] <= Decimal("0") or values.get("total_supplier_price", Decimal("0")) <= Decimal("0"):
         return JsonResponse(
             {"message": "LCA cost cannot be 0. Total LCA (OMR) and Supplier Price must be greater than 0 before saving."},
@@ -885,7 +921,7 @@ def _get_lca_delete_context(actuals):
 
 @require_GET
 def check_lca_delete_api_view(request, lca_id):
-    not_allowed = _ensure_authenticated(request)
+    not_allowed = _ensure_lca_access(request)
     if not_allowed:
         return not_allowed
 
@@ -947,7 +983,7 @@ def check_lca_delete_api_view(request, lca_id):
 @require_http_methods(["GET", "PATCH", "DELETE"])
 @csrf_protect
 def lca_actuals_record_api_view(request, lca_id):
-    not_allowed = _ensure_authenticated(request)
+    not_allowed = _ensure_lca_access(request)
     if not_allowed:
         return not_allowed
 
@@ -1035,7 +1071,16 @@ def lca_actuals_record_api_view(request, lca_id):
         item_ids = list(StockPurchaseItem.objects.filter(lca_actuals=actuals).values_list("id", flat=True))
     if item_ids:
         values["ex_works_material_cost"] = _sum_item_total_price(item_ids)
-    values = _calculate_totals(values)
+    target_currency = (
+        _to_currency(payload.get("foreign_currency_id"))
+        if "foreign_currency_id" in payload
+        else actuals.foreign_currency
+    )
+    is_omr = (getattr(target_currency, "currency_code", "") or "").strip().upper() == "OMR"
+    values = _calculate_totals(values, is_omr=is_omr)
+    rate_err = _validate_exchange_rates(values, is_omr=is_omr)
+    if rate_err:
+        return JsonResponse({"message": rate_err}, status=400)
     if values["total"] <= Decimal("0") or values.get("total_supplier_price", Decimal("0")) <= Decimal("0"):
         return JsonResponse(
             {"message": "LCA cost cannot be 0. Total LCA (OMR) and Supplier Price must be greater than 0 before saving."},
