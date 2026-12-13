@@ -487,7 +487,15 @@ def _replace_balance_settlements(estimate, settlements_payload):
         LCEBalanceSettlement.objects.bulk_create(settlement_rows)
 
 
-def _calculate_totals(values):
+def _calculate_totals(values, is_omr=False):
+    if is_omr:
+        values["bank_exchange_rate"] = Decimal("1")
+        values["bank_exchange_rate_balance"] = Decimal("1")
+        values["bank_muscat_charge_advance_payment"] = Decimal("0")
+        values["bank_muscat_charge_balance_payment"] = Decimal("0")
+        values["customs_duty_omr"] = Decimal("0")
+        values["oman_customs_boe_charge_omr"] = Decimal("0")
+        values["rop_customs_inspection_charge"] = Decimal("0")
     values["total_supplier_price"] = (
         values["ex_works_material_cost"]
         + values["packing_charges"]
@@ -503,9 +511,9 @@ def _calculate_totals(values):
     values["balance_payment_value_omr"] = values["balance_payment_value"] * values.get("bank_exchange_rate_balance", Decimal("0"))
     values["total_supplier_price_omr"] = values["advance_payment_value_omr"] + values["balance_payment_value_omr"]
     values["customs_duty_omr"] = (
-        (values["total_supplier_price_omr"] + values["freight_charge"])
-        * Decimal("1.01")
-        * Decimal("0.05")
+        Decimal("0")
+        if is_omr
+        else (values["total_supplier_price_omr"] + values["freight_charge"]) * Decimal("1.01") * Decimal("0.05")
     )
 
     values["total"] = (
@@ -521,6 +529,16 @@ def _calculate_totals(values):
         + values["loading_charge_muscat_stores_delivery"]
     )
     return values
+
+
+def _validate_exchange_rates(values, is_omr=False):
+    if is_omr:
+        return None
+    if values.get("advance_payment_value", Decimal("0")) > Decimal("0") and values.get("bank_exchange_rate", Decimal("0")) <= Decimal("0"):
+        return "Bank Exchange Rate - Advance Payment is required and must be greater than 0 when Advance Payment Value > 0."
+    if values.get("balance_payment_value", Decimal("0")) > Decimal("0") and values.get("bank_exchange_rate_balance", Decimal("0")) <= Decimal("0"):
+        return "Bank Exchange Rate - Balance Payment is required and must be greater than 0 when Balance Payment Value > 0."
+    return None
 
 
 def _serialize(obj):
@@ -884,8 +902,8 @@ def create_lce_estimate_api_view(request):
         return not_allowed
 
     DEFAULT_FIELD_VALUES = {
-        "bank_exchange_rate": Decimal("1"),
-        "bank_exchange_rate_balance": Decimal("1"),
+        "bank_exchange_rate": Decimal("0"),
+        "bank_exchange_rate_balance": Decimal("0"),
         "oman_customs_boe_charge_omr": Decimal("15"),
         "rop_customs_inspection_charge": Decimal("20"),
         "unloading_charge_muscat_stores_1": Decimal("20"),
@@ -924,7 +942,16 @@ def create_lce_estimate_api_view(request):
     elif item_ids:
         values["ex_works_material_cost"] = _sum_item_total_price(item_ids)
 
-    values = _calculate_totals(values)
+    target_currency = (
+        _to_currency(payload.get("foreign_currency_id"))
+        if "foreign_currency_id" in payload
+        else foreign_currency
+    )
+    is_omr = (getattr(target_currency, "currency_code", "") or "").strip().upper() == "OMR"
+    values = _calculate_totals(values, is_omr=is_omr)
+    rate_err = _validate_exchange_rates(values, is_omr=is_omr)
+    if rate_err:
+        return JsonResponse({"message": rate_err}, status=400)
     if values["total"] <= Decimal("0") or values.get("total_supplier_price", Decimal("0")) <= Decimal("0"):
         return JsonResponse(
             {"message": "LCE cost cannot be 0. Total LCE (OMR) and Supplier Price must be greater than 0 before saving."},
@@ -1011,7 +1038,16 @@ def lce_estimate_record_api_view(request, lce_id):
         if item_ids and ("ex_works_material_cost" not in payload or payload.get("ex_works_material_cost") in (None, "")):
             values["ex_works_material_cost"] = _sum_item_total_price(item_ids)
 
-    values = _calculate_totals(values)
+    target_currency = (
+        _to_currency(payload.get("foreign_currency_id"))
+        if "foreign_currency_id" in payload
+        else estimate.foreign_currency
+    )
+    is_omr = (getattr(target_currency, "currency_code", "") or "").strip().upper() == "OMR"
+    values = _calculate_totals(values, is_omr=is_omr)
+    rate_err = _validate_exchange_rates(values, is_omr=is_omr)
+    if rate_err:
+        return JsonResponse({"message": rate_err}, status=400)
     if values["total"] <= Decimal("0") or values.get("total_supplier_price", Decimal("0")) <= Decimal("0"):
         return JsonResponse(
             {"message": "LCE cost cannot be 0. Total LCE (OMR) and Supplier Price must be greater than 0 before saving."},
@@ -1125,7 +1161,13 @@ def check_lce_downstream_api_view(request, lce_id):
             ),
             Decimal("0"),
         )
-    values = _calculate_totals(values)
+    target_currency = (
+        _to_currency(payload.get("foreign_currency_id"))
+        if "foreign_currency_id" in payload
+        else estimate.foreign_currency
+    )
+    is_omr = (getattr(target_currency, "currency_code", "") or "").strip().upper() == "OMR"
+    values = _calculate_totals(values, is_omr=is_omr)
     total_sup = values.get("total_supplier_price") or Decimal("0")
     cost_factor = (values["total"] / total_sup) if total_sup > Decimal("0") else Decimal("0")
 

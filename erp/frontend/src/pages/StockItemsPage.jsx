@@ -4,6 +4,7 @@ import ConfirmPopupModal from "../components/ConfirmPopupModal";
 import TotalReqdProjectsModal from "../components/TotalReqdProjectsModal";
 import OrderedQtyPosModal from "../components/OrderedQtyPosModal";
 import ConsumedQtyProjectsModal from "../components/ConsumedQtyProjectsModal";
+import { getSessionUser } from "../services/sessionUser";
 import {
   changeItemCodeNameLce,
   checkLabFurnitureItemDownstream,
@@ -580,14 +581,26 @@ function StockItemsPage() {
               row.selected_lce_estimate_id != null
                 ? String(row.selected_lce_estimate_id)
                 : String(opts[0].lce_id);
+            const sessionUser = getSessionUser();
+            const isSuperAdmin =
+              Boolean(sessionUser?.is_superuser) ||
+              String(sessionUser?.role || "").toLowerCase() === "super admin";
             return (
               <select
                 className="auth-input"
-                style={{ padding: "0.25rem 0.45rem", fontSize: "0.82rem", minWidth: "185px" }}
+                style={{
+                  padding: "0.25rem 0.45rem",
+                  fontSize: "0.82rem",
+                  minWidth: "185px",
+                  ...(isSuperAdmin ? {} : { backgroundColor: "#f1f5f9", color: "#64748b", cursor: "not-allowed" }),
+                }}
                 value={currentVal}
+                disabled={!isSuperAdmin}
+                title={isSuperAdmin ? "Select active LCE Cost" : "Only Super Admins can edit LCE Cost"}
                 onClick={(e) => e.stopPropagation()}
                 onChange={(e) => {
                   e.stopPropagation();
+                  if (!isSuperAdmin) return;
                   handleLceDropdownChange(row, e.target.value);
                 }}
               >

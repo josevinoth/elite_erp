@@ -113,7 +113,6 @@ const ROUTE_BREADCRUMB_RULES = [
     crumbs: ({ id }) => [{ label: "Suppliers", to: "/vendors" }, { label: `Edit Supplier #${id}` }],
   },
   { pattern: "/customers", crumbs: () => [{ label: "Customer Master" }] },
-  { pattern: "/orders", crumbs: () => [{ label: "Orders" }] },
 
   // Stocks
   { pattern: "/stock-items", crumbs: () => [{ label: "Stocks" }, { label: "Item Master" }] },

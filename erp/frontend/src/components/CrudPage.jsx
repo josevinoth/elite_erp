@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import {
   BsDownload,
@@ -1260,7 +1261,7 @@ function CrudPage({
         />
       ) : null}
 
-      {showModal ? (
+      {showModal ? createPortal(
         <div className="modal-overlay" onClick={closeModal}>
           <div className={`modal-card${modalCardClassName ? ` ${modalCardClassName}` : ""}`} onClick={(e) => e.stopPropagation()}>
             <div className="modal-card__head">
@@ -1432,7 +1433,8 @@ function CrudPage({
               </div>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body
       ) : null}
 
       {renderFooter ? renderFooter() : null}
