@@ -283,9 +283,16 @@ jobs:
 
           function Test-TcpPort {
             param([string]$TargetHost, [int]$Port, [int]$TimeoutMs = 5000)
-            $client = New-Object System.Net.Sockets.TcpClient
+            $ipAddress = $null
+            if ([System.Net.IPAddress]::TryParse($TargetHost, [ref]$ipAddress)) {
+              $client = New-Object System.Net.Sockets.TcpClient($ipAddress.AddressFamily)
+              $connectTarget = $ipAddress
+            } else {
+              $client = New-Object System.Net.Sockets.TcpClient
+              $connectTarget = $TargetHost
+            }
             try {
-              $async = $client.BeginConnect($TargetHost, $Port, $null, $null)
+              $async = $client.BeginConnect($connectTarget, $Port, $null, $null)
               $connected = $async.AsyncWaitHandle.WaitOne($TimeoutMs, $false)
               if (-not $connected) {
                 throw "TCP connection timed out to ${TargetHost}:${Port}"
@@ -298,7 +305,7 @@ jobs:
           }
 
           Test-TcpPort -TargetHost "127.0.0.1" -Port 8000
-          Test-TcpPort -TargetHost "localhost" -Port 5173
+          Test-TcpPort -TargetHost "::1" -Port 5173
 
           $backendUrl = "http://127.0.0.1:8000/api/auth/csrf/"
           $backendResp = Invoke-WebRequest -Uri $backendUrl -Method Get -UseBasicParsing -TimeoutSec 10
@@ -307,7 +314,7 @@ jobs:
           }
           Write-Host "Backend HTTP OK ($($backendResp.StatusCode)): $backendUrl"
 
-          $frontendUrl = "http://localhost:5173/"
+          $frontendUrl = "http://[::1]:5173/"
           $frontendResp = Invoke-WebRequest -Uri $frontendUrl -Method Get -UseBasicParsing -TimeoutSec 10
           if ($frontendResp.StatusCode -lt 200 -or $frontendResp.StatusCode -ge 400) {
             throw "Frontend HTTP check returned status $($frontendResp.StatusCode) for $frontendUrl"
