@@ -1041,6 +1041,17 @@ export async function getLcePurchaseItems(purchaseId) {
   return parseJson(res);
 }
 
+export async function checkLceDownstreamImpact(lceId, payload) {
+  const headers = await csrfHeaders();
+  const res = await fetch(`/api/lce-estimates/record/${lceId}/downstream-check/`, {
+    method: "POST",
+    credentials: "include",
+    headers,
+    body: JSON.stringify(payload),
+  });
+  return parseJson(res);
+}
+
 export async function updateLceEstimateById(lceId, payload) {
   const headers = await csrfHeaders();
   const res = await fetch(`/api/lce-estimates/record/${lceId}/`, {
@@ -1154,6 +1165,22 @@ export async function updateLcaActualsById(lcaId, payload) {
     headers,
     body: JSON.stringify(payload),
   });
+  return parseJson(res);
+}
+
+export async function checkLcaDownstreamImpact(payload) {
+  const headers = await csrfHeaders();
+  const res = await fetch("/api/lca/downstream-check/", {
+    method: "POST",
+    credentials: "include",
+    headers,
+    body: JSON.stringify(payload),
+  });
+  return parseJson(res);
+}
+
+export async function checkLcaDeleteById(lcaId) {
+  const res = await fetch(`/api/lca/record/${lcaId}/delete-check/`, { credentials: "include" });
   return parseJson(res);
 }
 

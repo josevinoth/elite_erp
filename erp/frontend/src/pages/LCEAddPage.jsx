@@ -12,6 +12,7 @@ import {
   BsTrashFill,
 } from "react-icons/bs";
 import {
+  checkLceDownstreamImpact,
   checkLceItemUsage,
   createLceChargeTypeOption,
   createLceEstimate,
@@ -54,7 +55,6 @@ const EDITABLE_FIELDS = [
   ["bank_muscat_charge_advance_payment", "Bank Muscat Charge - Advance Payment"],
   ["bank_muscat_charge_balance_payment", "Bank Muscat Charge - Balance Payment"],
   ["freight_charge", "Freight Charge"],
-  ["customs_duty_omr", "Customs Duty (OMR)"],
   ["oman_customs_boe_charge_omr", "Oman Customs BOE Charge (OMR)"],
   ["rop_customs_inspection_charge", "ROP Customs Inspection Charge"],
   ["unloading_charge_muscat_stores_1", "Unloading Charge @ Muscat Stores 1"],
@@ -68,6 +68,7 @@ const FORMULA_FIELDS = [
   ["balance_payment_value", "Balance Payment Value"],
   ["balance_payment_value_omr", "Balance Payment Value (OMR)"],
   ["total_supplier_price_omr", "Total Supplier Price (OMR)"],
+  ["customs_duty_omr", "Customs Duty (OMR)"],
   ["total", "Total (OMR)"],
   ["cost_factor", "Cost Factor"],
 ];
@@ -80,8 +81,17 @@ const EXTRA_FIELDS = [
   "foreign_currency_id",
 ];
 
+const DEFAULT_FIELD_VALUES = {
+  bank_exchange_rate: "1",
+  bank_exchange_rate_balance: "1",
+  oman_customs_boe_charge_omr: "15",
+  rop_customs_inspection_charge: "20",
+  unloading_charge_muscat_stores_1: "20",
+  unloading_charge_muscat_stores_2: "20",
+};
+
 const DEFAULT_FORM = Object.fromEntries(
-  [...EDITABLE_FIELDS, ...FORMULA_FIELDS].map(([k]) => [k, "0"])
+  [...EDITABLE_FIELDS, ...FORMULA_FIELDS].map(([k]) => [k, DEFAULT_FIELD_VALUES[k] ?? "0"])
 );
 EXTRA_FIELDS.forEach((key) => {
   DEFAULT_FORM[key] = "";
@@ -218,6 +228,7 @@ function applyFormulas(values, settlementRowsWithValue = []) {
   const balExchangeRate = toNumber(next.bank_exchange_rate_balance);
   const balancePaymentOMR = balancePayment * balExchangeRate;
   const totalSupplierPriceOMR = advancePaymentOMR + balancePaymentOMR;
+  const customsDutyOMR = (totalSupplierPriceOMR + toNumber(next.freight_charge)) * 1.01 * 0.05;
 
   next.total_supplier_price = toFixed(totalSupplierPrice, 2);
   next.advance_payment_value = toFixed(advancePayment, 2);
@@ -225,13 +236,14 @@ function applyFormulas(values, settlementRowsWithValue = []) {
   next.balance_payment_value = toFixed(balancePayment, 2);
   next.balance_payment_value_omr = toFixed(balancePaymentOMR, 3);
   next.total_supplier_price_omr = toFixed(totalSupplierPriceOMR, 3);
+  next.customs_duty_omr = toFixed(customsDutyOMR, 3);
 
   next.total = toFixed(
     totalSupplierPriceOMR +
     toNumber(next.bank_muscat_charge_advance_payment) +
     toNumber(next.bank_muscat_charge_balance_payment) +
     toNumber(next.freight_charge) +
-    toNumber(next.customs_duty_omr) +
+    customsDutyOMR +
     toNumber(next.oman_customs_boe_charge_omr) +
     toNumber(next.rop_customs_inspection_charge) +
     toNumber(next.unloading_charge_muscat_stores_1) +
@@ -401,6 +413,8 @@ function LCEAddPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState("");
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const [backConfirmOpen, setBackConfirmOpen] = useState(false);
   const [chargeTypeOptions, setChargeTypeOptions] = useState([]);
   const [currencyOptions, setCurrencyOptions] = useState([]);
   const [itemMasterOptions, setItemMasterOptions] = useState([]);
@@ -441,6 +455,18 @@ function LCEAddPage() {
   const [belowMaxCostModal, setBelowMaxCostModal] = useState({
     open: false,
     rows: [],
+  });
+
+  const [currencyAlertModal, setCurrencyAlertModal] = useState({
+    open: false,
+    issues: [],
+    onProceed: null,
+  });
+
+  const [downstreamConfirmModal, setDownstreamConfirmModal] = useState({
+    open: false,
+    updates: [],
+    onConfirmProceed: null,
   });
 
   const [balanceSettlements, setBalanceSettlements] = useState([emptySettlementRow(1)]);
@@ -603,6 +629,10 @@ function LCEAddPage() {
             item_category: it.item_category || "",
             min_cost: String(it.min_cost ?? "0"),
             max_cost: String(it.max_cost ?? "0"),
+            min_lca_actuals_id: it.min_lca_actuals_id || null,
+            max_lca_actuals_id: it.max_lca_actuals_id || null,
+            min_lca_code: it.min_lca_code || "",
+            max_lca_code: it.max_lca_code || "",
             actual_cost: String(it.actual_cost ?? it.max_cost ?? "0"),
             quantity: String(it.quantity ?? "1"),
             total_cost: String(it.total_cost ?? toFixed(getRowTotalCost({ ...it, quantity: it.quantity ?? "1" }), 2)),
@@ -803,6 +833,13 @@ function LCEAddPage() {
 
     let minCostStr = "0.00";
     let maxCostStr = "0.00";
+    let minLcaActualsId = null;
+    let maxLcaActualsId = null;
+    let minLcaCode = "";
+    let maxLcaCode = "";
+    let minLcaCurrency = "";
+    let maxLcaCurrency = "";
+    let lcaCurrencies = [];
     try {
       const data = await getLceItemsCostDetails([master.value]);
       const fetched =
@@ -810,6 +847,13 @@ function LCEAddPage() {
       if (fetched) {
         minCostStr = String(fetched.min_cost ?? "0.00");
         maxCostStr = String(fetched.max_cost ?? "0.00");
+        minLcaActualsId = fetched.min_lca_actuals_id || null;
+        maxLcaActualsId = fetched.max_lca_actuals_id || null;
+        minLcaCode = fetched.min_lca_code || "";
+        maxLcaCode = fetched.max_lca_code || "";
+        minLcaCurrency = fetched.min_lca_currency || "";
+        maxLcaCurrency = fetched.max_lca_currency || "";
+        lcaCurrencies = Array.isArray(fetched.lca_currencies) ? fetched.lca_currencies : [];
       }
     } catch {
       // Fallback to 0.00 if purchase lookup fails
@@ -851,6 +895,13 @@ function LCEAddPage() {
           item_category: master.item_category || "",
           min_cost: minCostStr,
           max_cost: maxCostStr,
+          min_lca_actuals_id: minLcaActualsId,
+          max_lca_actuals_id: maxLcaActualsId,
+          min_lca_code: minLcaCode,
+          max_lca_code: maxLcaCode,
+          min_lca_currency: minLcaCurrency,
+          max_lca_currency: maxLcaCurrency,
+          lca_currencies: lcaCurrencies,
           actual_cost: toFixed(actualVal, 2),
           quantity: qtyStr,
           total_cost: totalCostStr,
@@ -858,6 +909,33 @@ function LCEAddPage() {
         },
       ]);
       setNextItemRowId((prev) => prev + 1);
+      if (!lceId) {
+        const itemCurrencyIssues = [];
+        const lceCurr = String(selectedForeignCurrencyCode || "").toUpperCase();
+        if (lcaCurrencies.length > 1) {
+          itemCurrencyIssues.push(
+            `${master.item_code}: Reference LCA records use mixed currencies (${lcaCurrencies.join(", ")}).`
+          );
+        }
+        const mismatchedLca = lcaCurrencies.filter((c) => c && c !== lceCurr);
+        if (mismatchedLca.length > 0 && form.foreign_currency_id) {
+          itemCurrencyIssues.push(
+            `${master.item_code}: LCE currency is ${lceCurr}, while LCA purchase history currency is ${mismatchedLca.join(", ")}.`
+          );
+        }
+        if (form.foreign_currency_id && lceCurr !== "OMR" && (toNumber(minCostStr) > 0 || toNumber(maxCostStr) > 0)) {
+          itemCurrencyIssues.push(
+            `${master.item_code}: Min/Max Cost (${minCostStr} / ${maxCostStr}) are in OMR while Actual Cost is in ${lceCurr}.`
+          );
+        }
+        if (itemCurrencyIssues.length > 0) {
+          setCurrencyAlertModal({
+            open: true,
+            issues: itemCurrencyIssues,
+            onProceed: null,
+          });
+        }
+      }
     }
     setItemsAccordionOpen(true);
     setAddItemModal({
@@ -1218,6 +1296,43 @@ function LCEAddPage() {
     return selected?.currencyCode || "EUR";
   }, [currencyOptions, form.foreign_currency_id]);
 
+  const currencyConsistencyIssues = useMemo(() => {
+    const issues = [];
+    const lceCurr = String(selectedForeignCurrencyCode || "").toUpperCase();
+    const hasSelectedCurrency = Boolean(form.foreign_currency_id);
+
+    items.forEach((row) => {
+      if (!row.item_code_id && !row.item_code) return;
+      const code = row.item_code || row.item_name || "Item";
+      const lcaCurs = Array.isArray(row.lca_currencies) ? row.lca_currencies : [];
+      if (lcaCurs.length > 1) {
+        issues.push(`${code}: Reference LCA records use mixed currencies (${lcaCurs.join(", ")}).`);
+      }
+      if (hasSelectedCurrency) {
+        const mismatched = lcaCurs.filter((c) => c && c !== lceCurr);
+        if (mismatched.length > 0) {
+          issues.push(`${code}: LCE currency is ${lceCurr}, while LCA purchase history is in ${mismatched.join(", ")}.`);
+        }
+        if (lceCurr !== "OMR" && (toNumber(row.min_cost) > 0 || toNumber(row.max_cost) > 0)) {
+          issues.push(`${code}: Min/Max Cost are in OMR while Actual Cost is in ${lceCurr}.`);
+        }
+      }
+    });
+
+    if (hasSelectedCurrency) {
+      const settlementMismatch = balanceSettlements.some(
+        (s) =>
+          (toNumber(s.payment_amount) !== 0 || toNumber(s.factor) !== 0) &&
+          s.foreign_currency_id &&
+          String(s.foreign_currency_id) !== String(form.foreign_currency_id)
+      );
+      if (settlementMismatch) {
+        issues.push(`Balance settlement currency differs from LCE currency (${lceCurr}).`);
+      }
+    }
+    return issues;
+  }, [items, balanceSettlements, form.foreign_currency_id, selectedForeignCurrencyCode]);
+
   const filteredAndSortedItems = useMemo(() => {
     const costFactor = toNumber(form.cost_factor);
     const enriched = items.map((row) => {
@@ -1380,9 +1495,40 @@ function LCEAddPage() {
     [balanceSettlements, form.foreign_currency_id]
   );
 
-  const handleSave = async (skipBelowMaxCheck = false, itemsOverride = null, formOverride = null) => {
+  const handleSave = async (
+    skipBelowMaxCheck = false,
+    itemsOverride = null,
+    formOverride = null,
+    skipCurrencyCheck = false,
+    skipDownstreamCheck = false
+  ) => {
     const activeItems = Array.isArray(itemsOverride) ? itemsOverride : items;
     const activeForm = formOverride || form;
+
+    const totalLce = toNumber(activeForm.total);
+    const costFactor = toNumber(activeForm.cost_factor);
+    if (totalLce <= 0) {
+      setStatus("LCE cost cannot be 0. Please ensure Total LCE (OMR) is greater than 0 before saving.");
+      return false;
+    }
+    const zeroLceItems = activeItems.filter((r) => toNumber(r.actual_cost) * costFactor <= 0);
+    if (zeroLceItems.length > 0) {
+      const codes = zeroLceItems
+        .slice(0, 5)
+        .map((r) => r.item_code || r.item_name || "Item")
+        .join(", ");
+      setStatus(`LCE cost cannot be 0 for item(s): ${codes}. Please check Actual Cost and Cost Factor.`);
+      return false;
+    }
+
+    if (!lceId && skipCurrencyCheck !== true && currencyConsistencyIssues.length > 0) {
+      setCurrencyAlertModal({
+        open: true,
+        issues: currencyConsistencyIssues,
+        onProceed: () => handleSave(skipBelowMaxCheck, itemsOverride, formOverride, true),
+      });
+      return false;
+    }
 
     if (skipBelowMaxCheck !== true) {
       const belowMaxRows = activeItems
@@ -1395,7 +1541,7 @@ function LCEAddPage() {
         }));
       if (belowMaxRows.length > 0) {
         setBelowMaxCostModal({ open: true, rows: belowMaxRows });
-        return;
+        return false;
       }
     }
 
@@ -1452,7 +1598,25 @@ function LCEAddPage() {
         items: itemsPayload,
         balance_settlements: settlementPayload,
         created_by: currentUser?.username || "",
+        apply_downstream_updates: !isAddMode,
       };
+
+      if (!isAddMode && skipDownstreamCheck !== true) {
+        try {
+          const checkRes = await checkLceDownstreamImpact(lceId, payload);
+          if (checkRes?.has_downstream_impact && Array.isArray(checkRes.lce_updates) && checkRes.lce_updates.length > 0) {
+            setSaving(false);
+            setDownstreamConfirmModal({
+              open: true,
+              updates: checkRes.lce_updates,
+              onConfirmProceed: () => handleSave(skipBelowMaxCheck, itemsOverride, formOverride, skipCurrencyCheck, true),
+            });
+            return false;
+          }
+        } catch (_chkErr) {
+          // Non-blocking fallback
+        }
+      }
 
       const data = isAddMode
         ? await createLceEstimate(payload)
@@ -1528,21 +1692,32 @@ function LCEAddPage() {
           settlementRows
         )
       );
+      setHasUnsavedChanges(false);
       setStatus("LCE saved successfully.");
       if (isAddMode && estimate.id) {
         navigate(`/projects/costing/record/${estimate.id}`, { replace: true });
       }
+      return true;
     } catch (err) {
       setStatus(err.message || "Save failed.");
+      return false;
     } finally {
       setSaving(false);
     }
   };
 
+  const handleBackToList = () => {
+    if (!hasUnsavedChanges) {
+      navigate("/projects/costing");
+      return;
+    }
+    setBackConfirmOpen(true);
+  };
+
   const formatLceId = (id) => `LCE_${String(id).padStart(3, "0")}`;
 
   return (
-    <section className="lce-page-container">
+    <section className="lce-page-container" onChangeCapture={() => setHasUnsavedChanges(true)}>
       {loading ? (
         <PageLoader label="Loading..." />
       ) : (
@@ -1553,6 +1728,25 @@ function LCEAddPage() {
           }}
           style={{ width: "100%", display: "flex", flexDirection: "column", alignItems: "center" }}
         >
+          <div
+            style={{
+              width: "91%",
+              maxWidth: "1260px",
+              minWidth: "720px",
+              margin: "0 auto 0.75rem",
+              display: "flex",
+              justifyContent: "flex-start",
+            }}
+          >
+            <button
+              type="button"
+              className="crud-add-btn"
+              onClick={handleBackToList}
+              disabled={saving}
+            >
+              Back to List
+            </button>
+          </div>
           {/* ========== ACCORDION 2: Linked Item Codes & Purchase Cost History (Default Closed) ========== */}
           <Card className="lce-card lce-card--items mb-3 lce-accordion-card">
             <CardHeader
@@ -1610,6 +1804,27 @@ function LCEAddPage() {
             </CardHeader>
             {itemsAccordionOpen && (
               <CardBody>
+                {currencyConsistencyIssues.length > 0 && (
+                  <div
+                    role="alert"
+                    style={{
+                      marginBottom: "0.75rem",
+                      padding: "0.65rem 0.9rem",
+                      borderRadius: "8px",
+                      border: "1px solid #f59e0b",
+                      backgroundColor: "#fffbeb",
+                      color: "#92400e",
+                      fontSize: "0.84rem",
+                    }}
+                  >
+                    <strong>Currency Unit Consistency Warning:</strong>
+                    <ul style={{ margin: "0.25rem 0 0", paddingLeft: "1.2rem" }}>
+                      {currencyConsistencyIssues.map((msg, idx) => (
+                        <li key={idx}>{msg}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
                 {/* Items Table */}
                 <div className="card-table-wrap">
                   {items.length === 0 ? (
@@ -1662,7 +1877,7 @@ function LCEAddPage() {
                               onClick={() => handleItemSort("min_cost")}
                               style={{ justifyContent: "space-between", width: "100%" }}
                             >
-                              <span>Min Cost</span>
+                              <span>Min Cost (OMR)</span>
                               <span className="users-table__sort-icon">
                                 {itemSort.key === "min_cost" ? (itemSort.direction === "asc" ? "▲" : "▼") : "↕"}
                               </span>
@@ -1675,7 +1890,7 @@ function LCEAddPage() {
                               onClick={() => handleItemSort("max_cost")}
                               style={{ justifyContent: "space-between", width: "100%" }}
                             >
-                              <span>Max Cost</span>
+                              <span>Max Cost (OMR)</span>
                               <span className="users-table__sort-icon">
                                 {itemSort.key === "max_cost" ? (itemSort.direction === "asc" ? "▲" : "▼") : "↕"}
                               </span>
@@ -1932,8 +2147,28 @@ function LCEAddPage() {
                                   value={row.min_cost || "0"}
                                   readOnly
                                   disabled
-                                  title="Min Cost (read-only)"
+                                  title={row.min_lca_code ? `Min Cost from ${row.min_lca_code} (OMR)` : "Min Cost (read-only)"}
                                 />
+                                {row.min_lca_code && toNumber(row.min_cost) > 0 ? (
+                                  <div style={{ fontSize: "0.7rem", marginTop: "2px", whiteSpace: "nowrap" }}>
+                                    <button
+                                      type="button"
+                                      onClick={() => navigate(`/projects/lca/record/${row.min_lca_actuals_id}`)}
+                                      style={{
+                                        background: "none",
+                                        border: "none",
+                                        padding: 0,
+                                        color: "#0284c7",
+                                        fontWeight: 600,
+                                        cursor: "pointer",
+                                        textDecoration: "underline",
+                                      }}
+                                      title={`Open ${row.min_lca_code}`}
+                                    >
+                                      Ref: {row.min_lca_code}
+                                    </button>
+                                  </div>
+                                ) : null}
                               </td>
                               <td>
                                 <input
@@ -1943,8 +2178,28 @@ function LCEAddPage() {
                                   value={row.max_cost || "0"}
                                   readOnly
                                   disabled
-                                  title="Max Cost (read-only)"
+                                  title={row.max_lca_code ? `Max Cost from ${row.max_lca_code} (OMR)` : "Max Cost (read-only)"}
                                 />
+                                {row.max_lca_code && toNumber(row.max_cost) > 0 ? (
+                                  <div style={{ fontSize: "0.7rem", marginTop: "2px", whiteSpace: "nowrap" }}>
+                                    <button
+                                      type="button"
+                                      onClick={() => navigate(`/projects/lca/record/${row.max_lca_actuals_id}`)}
+                                      style={{
+                                        background: "none",
+                                        border: "none",
+                                        padding: 0,
+                                        color: "#0284c7",
+                                        fontWeight: 600,
+                                        cursor: "pointer",
+                                        textDecoration: "underline",
+                                      }}
+                                      title={`Open ${row.max_lca_code}`}
+                                    >
+                                      Ref: {row.max_lca_code}
+                                    </button>
+                                  </div>
+                                ) : null}
                               </td>
                               <td>
                                 <input
@@ -2402,16 +2657,17 @@ function LCEAddPage() {
                   </div>
                 </div>
 
-                {/* 18. CUSTOMS DUTY (OMR) */}
-                <div className="lce-field-pair">
+                {/* 18. CUSTOMS DUTY (OMR) - Formula */}
+                <div className="lce-field-pair lce-field-pair--red">
                   <label className="lce-label">CUSTOMS DUTY (OMR)</label>
                   <div className="lce-input">
                     <input
-                      type="number"
-                      step="0.001"
-                      className="form-control lce-input--red"
+                      type="text"
+                      className="form-control lce-input--red lce-input--readonly"
                       value={form["customs_duty_omr"]}
-                      onChange={(e) => handleChange("customs_duty_omr", e.target.value)}
+                      readOnly
+                      disabled
+                      title="(Total Supplier Price OMR + Freight Charge) * 1.01 * 5%"
                     />
                   </div>
                 </div>
@@ -2663,9 +2919,9 @@ function LCEAddPage() {
             <button
               type="button"
               className="modal-btn modal-btn--cancel"
-              onClick={() => navigate("/projects/costing")}
+              onClick={handleBackToList}
             >
-              Cancel
+              Back to List
             </button>
             {status ? (
               <span
@@ -3318,6 +3574,116 @@ function LCEAddPage() {
           </ul>
         </div>
       </ConfirmPopupModal>
+
+      <ConfirmPopupModal
+        open={currencyAlertModal.open}
+        title="Currency Unit Inconsistency Detected"
+        type="warning"
+        maxWidth="680px"
+        confirmLabel={currencyAlertModal.onProceed ? "Proceed Anyway" : "OK"}
+        cancelLabel={currencyAlertModal.onProceed ? "Go Back & Fix" : null}
+        onConfirm={() => {
+          const proceed = currencyAlertModal.onProceed;
+          setCurrencyAlertModal({ open: false, issues: [], onProceed: null });
+          if (typeof proceed === "function") {
+            proceed();
+          }
+        }}
+        onCancel={() => setCurrencyAlertModal({ open: false, issues: [], onProceed: null })}
+      >
+        <div style={{ display: "flex", flexDirection: "column", gap: "0.65rem" }}>
+          <p style={{ margin: 0, fontSize: "0.9rem", color: "#334155", lineHeight: 1.5 }}>
+            Inconsistent currency units were detected for this LCE record:
+          </p>
+          <ul
+            style={{
+              margin: 0,
+              paddingLeft: "1.25rem",
+              fontSize: "0.85rem",
+              color: "#9a3412",
+              lineHeight: 1.6,
+              maxHeight: "36vh",
+              overflowY: "auto",
+            }}
+          >
+            {(currencyAlertModal.issues || []).map((msg, idx) => (
+              <li key={idx}>{msg}</li>
+            ))}
+          </ul>
+        </div>
+      </ConfirmPopupModal>
+
+      <ConfirmPopupModal
+        open={downstreamConfirmModal.open}
+        title="Downstream Item Master & WIP Project Impact"
+        type="warning"
+        maxWidth="740px"
+        confirmLabel={saving ? "Saving..." : "Confirm & Update LCE"}
+        cancelLabel="Cancel"
+        confirmDisabled={saving}
+        cancelDisabled={saving}
+        onConfirm={() => {
+          const proceed = downstreamConfirmModal.onConfirmProceed;
+          setDownstreamConfirmModal({ open: false, updates: [], onConfirmProceed: null });
+          if (typeof proceed === "function") {
+            proceed();
+          }
+        }}
+        onCancel={() => setDownstreamConfirmModal({ open: false, updates: [], onConfirmProceed: null })}
+      >
+        <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
+          <p style={{ margin: 0, fontSize: "0.9rem", color: "#334155", lineHeight: 1.5 }}>
+            Updating this LCE will update the <strong>Item Master LCE Cost</strong> and any{" "}
+            <strong>Work In Progress (WIP)</strong> projects for the following item(s):
+          </p>
+          <ul
+            style={{
+              margin: 0,
+              paddingLeft: "1.25rem",
+              fontSize: "0.84rem",
+              color: "#9a3412",
+              lineHeight: 1.6,
+              maxHeight: "38vh",
+              overflowY: "auto",
+            }}
+          >
+            {(downstreamConfirmModal.updates || []).map((u, idx) => (
+              <li key={`${u.item_code}-${idx}`} style={{ marginBottom: "0.4rem" }}>
+                <strong>{u.item_code}</strong> ({u.item_name}): Item Master LCE {u.old_master_lce_cost} &rarr;{" "}
+                <strong>{u.new_lce_cost}</strong>
+                {Array.isArray(u.wip_projects) && u.wip_projects.length > 0 ? (
+                  <div style={{ color: "#b91c1c", fontSize: "0.8rem" }}>
+                    WIP Projects Affected:{" "}
+                    {u.wip_projects.map((p) => `${p.project_code} (${p.stage})`).join(", ")}
+                  </div>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </div>
+      </ConfirmPopupModal>
+
+      <ConfirmPopupModal
+        open={backConfirmOpen}
+        title="Unsaved Changes"
+        type="warning"
+        message="You have unsaved changes. Do you want to save this LCE record before going back to the list?"
+        confirmLabel={saving ? "Saving..." : "Yes"}
+        cancelLabel="No"
+        confirmDisabled={saving}
+        cancelDisabled={saving}
+        onConfirm={async () => {
+          const ok = await handleSave();
+          setBackConfirmOpen(false);
+          if (ok) {
+            navigate("/projects/costing");
+          }
+        }}
+        onCancel={() => {
+          setBackConfirmOpen(false);
+          navigate("/projects/costing");
+        }}
+      />
     </section>
   );
 }

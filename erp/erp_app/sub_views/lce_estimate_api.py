@@ -132,14 +132,36 @@ def _calculate_item_purchase_stats(item_master):
             Q(item_code=item_master) |
             Q(item_code__item_code__iexact=item_master.item_code),
             lca_actuals__isnull=False,
-        ).select_related("item_category", "vendor_detail", "lca_actuals").order_by("-updated_at", "-id")
+        )
+        .select_related("item_category", "vendor_detail", "lca_actuals", "lca_actuals__foreign_currency")
+        .order_by("-updated_at", "-id")
     )
-    costs = [_item_lca_unit_cost(r) for r in rows]
-    positive_costs = [c for c in costs if c > Decimal("0.000")]
-    final_costs = positive_costs if positive_costs else costs
-    min_cost = min(final_costs) if final_costs else Decimal("0.000")
-    max_cost = max(final_costs) if final_costs else Decimal("0.000")
+    entries = []
+    currencies = set()
+    for r in rows:
+        c = _item_lca_unit_cost(r)
+        lca_obj = getattr(r, "lca_actuals", None)
+        fc = getattr(lca_obj, "foreign_currency", None) if lca_obj else None
+        cur_code = str(getattr(fc, "currency_code", "") or "").strip().upper()
+        if cur_code:
+            currencies.add(cur_code)
+        entries.append({
+            "cost": c,
+            "lca_id": r.lca_actuals_id,
+            "currency_code": cur_code,
+        })
+
+    positive_entries = [e for e in entries if e["cost"] > Decimal("0.000")]
+    final_entries = positive_entries if positive_entries else entries
+    min_entry = min(final_entries, key=lambda e: e["cost"]) if final_entries else None
+    max_entry = max(final_entries, key=lambda e: e["cost"]) if final_entries else None
+
+    min_cost = min_entry["cost"] if min_entry else Decimal("0.000")
+    max_cost = max_entry["cost"] if max_entry else Decimal("0.000")
     actual_cost = max_cost
+    min_lca_id = min_entry["lca_id"] if min_entry and min_cost > Decimal("0.000") else None
+    max_lca_id = max_entry["lca_id"] if max_entry and max_cost > Decimal("0.000") else None
+
     return {
         "id": item_master.id,
         "item_code_id": item_master.id,
@@ -148,10 +170,17 @@ def _calculate_item_purchase_stats(item_master):
         "item_category": getattr(item_master.item_category, "name", "") if item_master.item_category else "",
         "min_cost": str(min_cost),
         "max_cost": str(max_cost),
+        "min_lca_actuals_id": min_lca_id,
+        "max_lca_actuals_id": max_lca_id,
+        "min_lca_code": f"LCA_{min_lca_id:03d}" if min_lca_id else "",
+        "max_lca_code": f"LCA_{max_lca_id:03d}" if max_lca_id else "",
+        "min_lca_currency": min_entry["currency_code"] if min_entry else "",
+        "max_lca_currency": max_entry["currency_code"] if max_entry else "",
+        "lca_currencies": sorted(currencies),
         "actual_cost": str(actual_cost),
         "quantity": "1",
         "total_cost": str(actual_cost),
-        "purchases_count": len(costs),
+        "purchases_count": len(entries),
     }
 
 
@@ -325,6 +354,8 @@ def _save_lce_items(estimate, items_payload):
             item_name=master_item.item_name,
             min_cost=min_cost,
             max_cost=max_cost,
+            min_lca_actuals_id=stats.get("min_lca_actuals_id") if min_cost > Decimal("0") else None,
+            max_lca_actuals_id=stats.get("max_lca_actuals_id") if max_cost > Decimal("0") else None,
             actual_cost=actual_cost,
             quantity=quantity,
             total_cost=total_cost,
@@ -471,6 +502,11 @@ def _calculate_totals(values):
     values["balance_payment_value"] = values["total_supplier_price"] - values["advance_payment_value"]
     values["balance_payment_value_omr"] = values["balance_payment_value"] * values.get("bank_exchange_rate_balance", Decimal("0"))
     values["total_supplier_price_omr"] = values["advance_payment_value_omr"] + values["balance_payment_value_omr"]
+    values["customs_duty_omr"] = (
+        (values["total_supplier_price_omr"] + values["freight_charge"])
+        * Decimal("1.01")
+        * Decimal("0.05")
+    )
 
     values["total"] = (
         values["total_supplier_price_omr"]
@@ -502,30 +538,8 @@ def _serialize(obj):
     estimate_items = list(
         obj.items.select_related("item_code", "item_code__item_category", "vendor").all()
     )
-    master_ids = [it.item_code_id for it in estimate_items if it.item_code_id]
-    purchase_costs_by_master = {}
-    if master_ids:
-        for sp in StockPurchaseItem.objects.filter(item_code_id__in=master_ids).only(
-            "item_code_id", "unit_price", "total_price", "purchase_qty", "quantity"
-        ):
-            val = None
-            if sp.unit_price not in (None, "") and Decimal(str(sp.unit_price)) > 0:
-                val = Decimal(str(sp.unit_price)).quantize(Decimal("0.01"))
-            elif sp.unit_price not in (None, ""):
-                val = Decimal(str(sp.unit_price)).quantize(Decimal("0.01"))
-            elif sp.total_price and (sp.purchase_qty or sp.quantity) > 0:
-                rq = Decimal(str(sp.purchase_qty or sp.quantity))
-                val = (Decimal(str(sp.total_price)) / rq).quantize(Decimal("0.01"))
-            if val is not None:
-                purchase_costs_by_master.setdefault(sp.item_code_id, []).append(val)
-
     serialized_items = []
     for it in estimate_items:
-        raw_costs = purchase_costs_by_master.get(it.item_code_id, [])
-        pos_costs = [c for c in raw_costs if c > Decimal("0.00")]
-        final_costs = pos_costs if pos_costs else raw_costs
-        live_min = min(final_costs) if final_costs else it.min_cost
-        live_max = max(final_costs) if final_costs else it.max_cost
         serialized_items.append({
             "id": it.id,
             "item_code_id": it.item_code_id,
@@ -535,8 +549,12 @@ def _serialize(obj):
             "item_code": it.item_code.item_code if it.item_code else "",
             "item_name": it.item_name or (it.item_code.item_name if it.item_code else ""),
             "item_category": it.item_category or (getattr(it.item_code.item_category, "name", "") if it.item_code and it.item_code.item_category else ""),
-            "min_cost": str(live_min),
-            "max_cost": str(live_max),
+            "min_cost": str(it.min_cost),
+            "max_cost": str(it.max_cost),
+            "min_lca_actuals_id": it.min_lca_actuals_id,
+            "max_lca_actuals_id": it.max_lca_actuals_id,
+            "min_lca_code": f"LCA_{it.min_lca_actuals_id:03d}" if it.min_lca_actuals_id else "",
+            "max_lca_code": f"LCA_{it.max_lca_actuals_id:03d}" if it.max_lca_actuals_id else "",
             "actual_cost": str(it.actual_cost),
             "quantity": str(it.quantity if it.quantity not in (None, "") else Decimal("1")),
             "total_cost": str(
@@ -865,8 +883,19 @@ def create_lce_estimate_api_view(request):
     if not_allowed:
         return not_allowed
 
+    DEFAULT_FIELD_VALUES = {
+        "bank_exchange_rate": Decimal("1"),
+        "bank_exchange_rate_balance": Decimal("1"),
+        "oman_customs_boe_charge_omr": Decimal("15"),
+        "rop_customs_inspection_charge": Decimal("20"),
+        "unloading_charge_muscat_stores_1": Decimal("20"),
+        "unloading_charge_muscat_stores_2": Decimal("20"),
+    }
     payload = _read_json(request)
-    values = {field: _to_decimal(payload.get(field), Decimal("0")) for field in EDITABLE_FIELDS}
+    values = {
+        field: _to_decimal(payload.get(field), DEFAULT_FIELD_VALUES.get(field, Decimal("0")))
+        for field in EDITABLE_FIELDS
+    }
     text_values = {field: normalize_text(payload.get(field, "")) for field in TEXT_FIELDS}
     foreign_currency = _to_currency(payload.get("foreign_currency_id"))
 
@@ -896,6 +925,24 @@ def create_lce_estimate_api_view(request):
         values["ex_works_material_cost"] = _sum_item_total_price(item_ids)
 
     values = _calculate_totals(values)
+    if values["total"] <= Decimal("0") or values.get("total_supplier_price", Decimal("0")) <= Decimal("0"):
+        return JsonResponse(
+            {"message": "LCE cost cannot be 0. Total LCE (OMR) and Supplier Price must be greater than 0 before saving."},
+            status=400,
+        )
+    if items_payload:
+        total_sup = values.get("total_supplier_price") or Decimal("0")
+        cost_factor = (values["total"] / total_sup) if total_sup > Decimal("0") else Decimal("0")
+        zero_items = [
+            str(r.get("item_code") or r.get("item_name") or "Item").strip()
+            for r in items_payload
+            if isinstance(r, dict) and (_to_decimal(r.get("actual_cost"), Decimal("0")) * cost_factor) <= Decimal("0")
+        ]
+        if zero_items:
+            return JsonResponse(
+                {"message": f"LCE cost cannot be 0 for item(s): {', '.join(zero_items[:5])}."},
+                status=400,
+            )
     for field in EDITABLE_FIELDS:
         setattr(estimate, field, values[field])
     for field in TEXT_FIELDS:
@@ -965,6 +1012,24 @@ def lce_estimate_record_api_view(request, lce_id):
             values["ex_works_material_cost"] = _sum_item_total_price(item_ids)
 
     values = _calculate_totals(values)
+    if values["total"] <= Decimal("0") or values.get("total_supplier_price", Decimal("0")) <= Decimal("0"):
+        return JsonResponse(
+            {"message": "LCE cost cannot be 0. Total LCE (OMR) and Supplier Price must be greater than 0 before saving."},
+            status=400,
+        )
+    if items_payload:
+        total_sup = values.get("total_supplier_price") or Decimal("0")
+        cost_factor = (values["total"] / total_sup) if total_sup > Decimal("0") else Decimal("0")
+        zero_items = [
+            str(r.get("item_code") or r.get("item_name") or "Item").strip()
+            for r in items_payload
+            if isinstance(r, dict) and (_to_decimal(r.get("actual_cost"), Decimal("0")) * cost_factor) <= Decimal("0")
+        ]
+        if zero_items:
+            return JsonResponse(
+                {"message": f"LCE cost cannot be 0 for item(s): {', '.join(zero_items[:5])}."},
+                status=400,
+            )
     text_values = {field: normalize_text(payload.get(field, getattr(estimate, field, ""))) for field in TEXT_FIELDS}
     if "foreign_currency_id" in payload:
         estimate.foreign_currency = _to_currency(payload.get("foreign_currency_id"))
@@ -996,7 +1061,114 @@ def lce_estimate_record_api_view(request, lce_id):
     if "balance_settlements" in payload:
         _replace_balance_settlements(estimate, payload.get("balance_settlements") or [])
 
+    if payload.get("apply_downstream_updates"):
+        from ..sub_models.project_costing_items_mod import ProjectCostingItemInfo
+        from ..sub_models.project_quotation_items_mod import ProjectQuotationItemInfo
+
+        for est_item in LCEEstimateItem.objects.filter(lce_estimate=estimate).select_related("item_code"):
+            master = est_item.item_code
+            if not master:
+                continue
+            new_lce_cost = Decimal(str(est_item.lce_cost or 0)).quantize(Decimal("0.01"))
+            cur_master = getattr(master, "active_lce_cost", None)
+            should_update_master = (
+                new_lce_cost > Decimal("0")
+                and (
+                    cur_master is None
+                    or Decimal(str(cur_master)) < new_lce_cost
+                    or master.selected_lce_estimate_id == estimate.pk
+                )
+            )
+            if should_update_master:
+                master.active_lce_cost = new_lce_cost
+                master.selected_lce_estimate_id = estimate.pk
+                master.save(update_fields=["active_lce_cost", "selected_lce_estimate_id"])
+
+                item_q = Q(item_code=master) | Q(item_code__item_code__iexact=master.item_code)
+                for qi in ProjectQuotationItemInfo.objects.filter(
+                    item_q,
+                    quotation_number__status__status_name__iexact="Work In Progress",
+                ):
+                    qi.cost_per_qty = new_lce_cost
+                    qi.save()
+                for ci in ProjectCostingItemInfo.objects.filter(
+                    item_q,
+                    costing_id__status__status_name__iexact="Work In Progress",
+                ):
+                    ci.cost_per_qty = new_lce_cost
+                    ci.save()
+
     return JsonResponse({"success": True, "lce_estimate": _serialize(estimate)})
+
+
+@require_POST
+@csrf_protect
+def check_lce_downstream_api_view(request, lce_id):
+    not_allowed = _ensure_authenticated(request)
+    if not_allowed:
+        return not_allowed
+
+    estimate = LCEEstimate.objects.filter(pk=lce_id).first()
+    if not estimate:
+        return JsonResponse({"message": "LCE record not found."}, status=404)
+
+    payload = _read_json(request)
+    items_payload = payload.get("items") or []
+    values = {field: _to_decimal(payload.get(field, getattr(estimate, field)), Decimal("0")) for field in EDITABLE_FIELDS}
+    if items_payload:
+        values["ex_works_material_cost"] = sum(
+            (
+                _to_decimal(r.get("actual_cost"), Decimal("0"))
+                * (_to_decimal(r.get("quantity"), Decimal("1")) if r.get("quantity") not in (None, "") else Decimal("1"))
+                for r in items_payload
+                if isinstance(r, dict)
+            ),
+            Decimal("0"),
+        )
+    values = _calculate_totals(values)
+    total_sup = values.get("total_supplier_price") or Decimal("0")
+    cost_factor = (values["total"] / total_sup) if total_sup > Decimal("0") else Decimal("0")
+
+    impacts = []
+    for row in items_payload:
+        if not isinstance(row, dict):
+            continue
+        master = None
+        raw_id = row.get("item_code_id") or row.get("id")
+        if str(raw_id or "").isdigit():
+            master = LabFurnitureItem.objects.filter(pk=int(raw_id)).first()
+        if not master and row.get("item_code"):
+            master = LabFurnitureItem.objects.filter(item_code__iexact=str(row.get("item_code")).strip()).first()
+        if not master:
+            continue
+
+        actual_cost = _to_decimal(row.get("actual_cost"), Decimal("0"))
+        new_lce_cost = (actual_cost * cost_factor).quantize(Decimal("0.01")) if cost_factor else Decimal("0.00")
+        cur_master = getattr(master, "active_lce_cost", None)
+        cur_master_dec = Decimal(str(cur_master)).quantize(Decimal("0.01")) if cur_master is not None else Decimal("0.00")
+
+        will_update_master = (
+            new_lce_cost > Decimal("0")
+            and (
+                cur_master is None
+                or cur_master_dec < new_lce_cost
+                or (master.selected_lce_estimate_id == estimate.pk and cur_master_dec != new_lce_cost)
+            )
+        )
+        if will_update_master:
+            wip_projects = check_lce_item_wip_usage(master)
+            impacts.append({
+                "item_code": master.item_code,
+                "item_name": master.item_name,
+                "old_master_lce_cost": str(cur_master_dec),
+                "new_lce_cost": str(new_lce_cost),
+                "wip_projects": wip_projects,
+            })
+
+    return JsonResponse({
+        "has_downstream_impact": len(impacts) > 0,
+        "lce_updates": impacts,
+    })
 
 
 @require_GET

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import PageLoader from "../components/PageLoader";
 import {
@@ -8,6 +8,7 @@ import {
   BsPlusCircleFill,
 } from "react-icons/bs";
 import {
+  checkLcaDownstreamImpact,
   createLcaChargeTypeOption,
   createLcaActuals,
   getLcaActualsById,
@@ -275,8 +276,7 @@ function PurchaseItemModal({
                 <th>Item Code</th>
                 <th>Unit Price ({selectedForeignCurrencyCode})</th>
                 <th>Purchase Qty</th>
-                <th>Total Price ({selectedForeignCurrencyCode})</th>
-                <th>Total Price After Tax / Unit ({selectedForeignCurrencyCode})</th>
+                <th>Total Cost ({selectedForeignCurrencyCode})</th>
               </tr>
             </thead>
             <tbody>
@@ -316,7 +316,6 @@ function PurchaseItemModal({
                     <td>{item.unit_price ?? "0.00"}</td>
                     <td>{item.purchase_qty ?? item.quantity ?? "0"}</td>
                     <td>{item.total_price}</td>
-                    <td>{calculatePriceAfterTaxPerUnit(item)}</td>
                   </tr>
                 );
               })}
@@ -338,6 +337,14 @@ function LCAAddPage() {
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState("");
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const [backConfirmOpen, setBackConfirmOpen] = useState(false);
+  const [downstreamConfirmModal, setDownstreamConfirmModal] = useState({
+    open: false,
+    updates: [],
+    pendingPayload: null,
+  });
+  const supplierSectionRef = useRef(null);
 
   const [stockPurchaseOptions, setStockPurchaseOptions] = useState([]);
   const [vendorDetailId, setVendorDetailId] = useState(null);
@@ -535,44 +542,173 @@ function LCAAddPage() {
     });
   };
 
-  const handleSave = async () => {
+  const handleSupplierItemsChanged = useCallback((nextItems = []) => {
+    const valid = Array.isArray(nextItems)
+      ? nextItems.filter((it) => String(it.item_master_id || it.item_code_id || "").trim())
+      : [];
+    setLinkedItems(valid);
+    const ids = valid.map((i) => i.id).filter(Boolean);
+    setSelectedItemIds(ids);
+    const calculatedExWorks = calculateLinkedItemsTotalPrice(valid);
+    setForm((prev) =>
+      calculateFormulas({
+        ...prev,
+        ex_works_material_cost: toFixed(calculatedExWorks, 3),
+      })
+    );
+  }, []);
+
+  const executeLcaSave = async (payload) => {
     setSaving(true);
-    setStatus("");
-
-    const payload = {
-      ...form,
-      vendor_detail_id: vendorDetailId,
-      item_ids: selectedItemIds,
-      created_by: getSessionUser()?.username || "System",
-    };
-
     try {
       const res = lcaId
         ? await updateLcaActualsById(lcaId, payload)
         : await createLcaActuals(payload);
 
       const savedId = res?.lca_actuals?.id || lcaId;
+      setHasUnsavedChanges(false);
       setStatus("Saved successfully!");
       if (!lcaId && savedId) {
         navigate(`/projects/lca/record/${savedId}`, { replace: true });
       }
+      return true;
     } catch (err) {
       setStatus(err.message || "Failed to save LCA record.");
+      return false;
     } finally {
       setSaving(false);
     }
   };
 
+  const handleSave = async (skipDownstreamCheck = false) => {
+    if (saving) return false;
+    setStatus("");
+    if (supplierSectionRef.current?.validateFields) {
+      const spCheck = supplierSectionRef.current.validateFields();
+      if (!spCheck?.ok) {
+        setStatus(spCheck?.message || "Please complete all mandatory Supplier & Purchase fields.");
+        return false;
+      }
+    }
+
+    const totalLca = toNumber(form.total);
+    const costFactor = toNumber(form.cost_factor);
+    if (linkedItems.length === 0) {
+      setStatus("Cannot save an empty LCA. Please add at least one purchase item first.");
+      return false;
+    }
+    if (totalLca <= 0 || costFactor <= 0) {
+      setStatus("LCA cost cannot be 0. Please ensure Total LCA (OMR) and Cost Factor are greater than 0 before saving.");
+      return false;
+    }
+    const zeroLcaItems = linkedItems.filter((it) => toNumber(it.unit_price) * costFactor <= 0);
+    if (zeroLcaItems.length > 0) {
+      setStatus("LCA cost cannot be 0 for linked items. Please ensure every item's Unit Price and Cost Factor are greater than 0.");
+      return false;
+    }
+
+    setSaving(true);
+
+    try {
+      let resolvedVendorDetailId = vendorDetailId;
+      let resolvedItemIds = selectedItemIds;
+      let resolvedExWorks = form.ex_works_material_cost;
+
+      if (supplierSectionRef.current?.persistAll) {
+        const spRes = await supplierSectionRef.current.persistAll();
+        if (!spRes?.ok) {
+          setStatus(spRes?.message || "Failed to save purchase details and items.");
+          return false;
+        }
+        resolvedVendorDetailId = spRes.vendorDetailId || resolvedVendorDetailId;
+        resolvedItemIds = Array.isArray(spRes.itemIds) ? spRes.itemIds : resolvedItemIds;
+        if (resolvedVendorDetailId) setVendorDetailId(resolvedVendorDetailId);
+        if (Array.isArray(spRes.items)) {
+          setLinkedItems(spRes.items);
+          setSelectedItemIds(resolvedItemIds);
+          resolvedExWorks = toFixed(calculateLinkedItemsTotalPrice(spRes.items), 3);
+        }
+      }
+
+      const nextForm = calculateFormulas({
+        ...form,
+        ex_works_material_cost: resolvedExWorks,
+      });
+      setForm(nextForm);
+
+      const payload = {
+        ...nextForm,
+        vendor_detail_id: resolvedVendorDetailId,
+        item_ids: resolvedItemIds,
+        created_by: getSessionUser()?.username || "System",
+        apply_downstream_updates: true,
+      };
+
+      if (skipDownstreamCheck !== true) {
+        try {
+          const checkRes = await checkLcaDownstreamImpact({
+            ...payload,
+            lca_id: lcaId || null,
+          });
+          if (checkRes?.has_downstream_impact && Array.isArray(checkRes.lce_updates) && checkRes.lce_updates.length > 0) {
+            setSaving(false);
+            setDownstreamConfirmModal({
+              open: true,
+              updates: checkRes.lce_updates,
+              pendingPayload: payload,
+            });
+            return false;
+          }
+        } catch (_chkErr) {
+          // Non-blocking check fallback
+        }
+      }
+
+      return await executeLcaSave(payload);
+    } catch (err) {
+      setStatus(err.message || "Failed to save LCA record.");
+      setSaving(false);
+      return false;
+    }
+  };
+
+  const handleBackToList = () => {
+    if (!hasUnsavedChanges) {
+      navigate("/projects/lca");
+      return;
+    }
+    setBackConfirmOpen(true);
+  };
+
   const formatLcaId = (id) => `LCA_${String(id).padStart(3, "0")}`;
 
   return (
-    <section className="lca-page-container">
+    <section className="lca-page-container" onChangeCapture={() => setHasUnsavedChanges(true)}>
       {loading ? (
         <PageLoader label="Loading..." />
       ) : (
         <div
           style={{ width: "100%", display: "flex", flexDirection: "column", alignItems: "center" }}
         >
+          <div
+            style={{
+              width: "91%",
+              maxWidth: "1260px",
+              minWidth: "720px",
+              margin: "0 auto 0.75rem",
+              display: "flex",
+              justifyContent: "flex-start",
+            }}
+          >
+            <button
+              type="button"
+              className="crud-add-btn"
+              onClick={handleBackToList}
+              disabled={saving}
+            >
+              Back to List
+            </button>
+          </div>
           {/* ========== CARD 3: Supplier Purchase & Items ========== */}
           <Card className="lca-card lca-card--items mb-3 lca-accordion-card">
             <CardHeader
@@ -594,6 +730,7 @@ function LCAAddPage() {
             {linkedItemsOpen && (
               <CardBody>
                 <SupplierPurchaseSection
+                  ref={supplierSectionRef}
                   initialVendorDetailId={vendorDetailId}
                   stockPurchaseOptions={stockPurchaseOptions}
                   costFactor={form.cost_factor}
@@ -601,47 +738,20 @@ function LCAAddPage() {
                   currencyOptions={currencyOptions}
                   foreignCurrencyId={form.foreign_currency_id}
                   onForeignCurrencyChange={(val) => handleChange("foreign_currency_id", val)}
-                  onPurchaseSynced={async ({ vendorDetailId: vdId, items, itemIds }) => {
+                  onItemsChanged={handleSupplierItemsChanged}
+                  onPurchaseSynced={({ vendorDetailId: vdId, items, itemIds }) => {
                     if (vdId) setVendorDetailId(vdId);
-                    let nextFormState = form;
-                    let idsToLink = selectedItemIds;
                     if (Array.isArray(items)) {
                       setLinkedItems(items);
-                      idsToLink = Array.isArray(itemIds) ? itemIds : items.map((i) => i.id).filter(Boolean);
+                      const idsToLink = Array.isArray(itemIds) ? itemIds : items.map((i) => i.id).filter(Boolean);
                       setSelectedItemIds(idsToLink);
                       const calculatedExWorks = calculateLinkedItemsTotalPrice(items);
-                      nextFormState = calculateFormulas({
-                        ...form,
-                        ex_works_material_cost: toFixed(calculatedExWorks, 3),
-                      });
-                      setForm(nextFormState);
-                    }
-                    if (!lcaId && vdId) {
-                      try {
-                        const created = await createLcaActuals({
-                          ...nextFormState,
-                          vendor_detail_id: vdId,
-                          item_ids: idsToLink,
-                          created_by: getSessionUser()?.username || "System",
-                        });
-                        const newId = created?.lca_actuals?.id;
-                        if (newId) {
-                          navigate(`/projects/lca/record/${newId}`, { replace: true });
-                        }
-                      } catch (_err) {
-                        // Keep form open if auto-create fails
-                      }
-                    } else if (lcaId && Array.isArray(items)) {
-                      try {
-                        await updateLcaActualsById(lcaId, {
-                          ...nextFormState,
-                          vendor_detail_id: vdId || vendorDetailId,
-                          item_ids: idsToLink,
-                          created_by: getSessionUser()?.username || "System",
-                        });
-                      } catch (_err) {
-                        // Non-blocking sync
-                      }
+                      setForm((prev) =>
+                        calculateFormulas({
+                          ...prev,
+                          ex_works_material_cost: toFixed(calculatedExWorks, 3),
+                        })
+                      );
                     }
                   }}
                 />
@@ -1190,9 +1300,9 @@ function LCAAddPage() {
             <button
               type="button"
               className="modal-btn modal-btn--cancel"
-              onClick={() => navigate("/projects/lca")}
+              onClick={handleBackToList}
             >
-              Cancel
+              Back to List
             </button>
           </div>
         </div>
@@ -1209,6 +1319,89 @@ function LCAAddPage() {
           onClose={() => setModalOpen(false)}
         />
       ) : null}
+
+      <ConfirmPopupModal
+        open={downstreamConfirmModal.open}
+        title="Downstream LCE, Item Master & WIP Project Impact"
+        type="warning"
+        maxWidth="760px"
+        confirmLabel={saving ? "Saving..." : "Confirm & Save LCA"}
+        cancelLabel="Cancel"
+        confirmDisabled={saving}
+        cancelDisabled={saving}
+        onConfirm={async () => {
+          const pending = downstreamConfirmModal.pendingPayload;
+          setDownstreamConfirmModal({ open: false, updates: [], pendingPayload: null });
+          if (pending) {
+            await executeLcaSave(pending);
+          }
+        }}
+        onCancel={() => {
+          setDownstreamConfirmModal({ open: false, updates: [], pendingPayload: null });
+        }}
+      >
+        <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
+          <p style={{ margin: 0, fontSize: "0.9rem", color: "#334155", lineHeight: 1.5 }}>
+            Saving this LCA will recalculate and update the following downstream <strong>LCE</strong>,{" "}
+            <strong>Item Master LCE Cost</strong>, and <strong>Work In Progress (WIP)</strong> project records:
+          </p>
+          <ul
+            style={{
+              margin: 0,
+              paddingLeft: "1.25rem",
+              fontSize: "0.84rem",
+              color: "#9a3412",
+              lineHeight: 1.6,
+              maxHeight: "40vh",
+              overflowY: "auto",
+            }}
+          >
+            {(downstreamConfirmModal.updates || []).map((u, idx) => (
+              <li key={`${u.item_code}-${u.lce_id}-${idx}`} style={{ marginBottom: "0.45rem" }}>
+                <strong>{u.item_code}</strong> ({u.item_name}) in <strong>{u.lce_code}</strong>:
+                <div>
+                  Actual Cost: {u.old_actual_cost} &rarr; <strong>{u.new_actual_cost}</strong> | LCE Cost:{" "}
+                  {u.old_lce_cost} &rarr; <strong>{u.new_lce_cost}</strong>
+                  {u.will_update_master ? (
+                    <span>
+                      {" "}
+                      | Item Master LCE: {u.current_master_lce_cost} &rarr; <strong>{u.new_lce_cost}</strong>
+                    </span>
+                  ) : null}
+                </div>
+                {Array.isArray(u.wip_projects) && u.wip_projects.length > 0 ? (
+                  <div style={{ color: "#b91c1c", fontSize: "0.8rem" }}>
+                    WIP Projects Affected:{" "}
+                    {u.wip_projects.map((p) => `${p.project_code} (${p.stage})`).join(", ")}
+                  </div>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </div>
+      </ConfirmPopupModal>
+
+      <ConfirmPopupModal
+        open={backConfirmOpen}
+        title="Unsaved Changes"
+        type="warning"
+        message="You have unsaved changes. Do you want to save this LCA record before going back to the list?"
+        confirmLabel={saving ? "Saving..." : "Yes"}
+        cancelLabel="No"
+        confirmDisabled={saving}
+        cancelDisabled={saving}
+        onConfirm={async () => {
+          const ok = await handleSave();
+          setBackConfirmOpen(false);
+          if (ok) {
+            navigate("/projects/lca");
+          }
+        }}
+        onCancel={() => {
+          setBackConfirmOpen(false);
+          navigate("/projects/lca");
+        }}
+      />
     </section>
   );
 }

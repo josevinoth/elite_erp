@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import PageLoader from "../components/PageLoader";
+import ConfirmPopupModal from "../components/ConfirmPopupModal";
 import {
   BsBoxes,
   BsCashCoin,
@@ -115,6 +116,8 @@ function ProjectsAddPage() {
   const [loading, setLoading] = useState(isEditMode);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [savingProject, setSavingProject] = useState(false);
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const [backConfirmOpen, setBackConfirmOpen] = useState(false);
   const [projectError, setProjectError] = useState("");
   const [projectStatus, setProjectStatus] = useState("");
   const [existingProjects, setExistingProjects] = useState([]);
@@ -409,8 +412,7 @@ function ProjectsAddPage() {
     }
   };
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
+  const saveProjectRecord = async ({ navigateOnCreate = true } = {}) => {
     setSavingProject(true);
     setProjectError("");
     setProjectStatus("");
@@ -421,19 +423,19 @@ function ProjectsAddPage() {
     if (!trimmedId) {
       setProjectError("Project ID is required.");
       setSavingProject(false);
-      return;
+      return false;
     }
 
     if (!trimmedName) {
       setProjectError("Project Name is required.");
       setSavingProject(false);
-      return;
+      return false;
     }
 
     if (!String(formValues.customer || "").trim()) {
       setProjectError("Customer is required.");
       setSavingProject(false);
-      return;
+      return false;
     }
 
     const currentId = isEditMode ? String(projectId) : null;
@@ -443,7 +445,7 @@ function ProjectsAddPage() {
     if (dupId) {
       setProjectError(`Project ID '${trimmedId}' already exists. Duplicate project ID is not allowed.`);
       setSavingProject(false);
-      return;
+      return false;
     }
 
     const payload = Object.fromEntries(
@@ -452,20 +454,40 @@ function ProjectsAddPage() {
     try {
       if (isEditMode) {
         await updateProject(projectId, payload);
+        setHasUnsavedChanges(false);
         setProjectStatus("Project updated successfully.");
         listProjects().then((d) => setExistingProjects(d?.projects || [])).catch(() => {});
+        return true;
       } else {
         const data = await createProject(payload);
         const saved = data?.project;
-        if (saved?.id) { navigate(`/projects/record/${saved.id}`, { replace: true }); return; }
+        setHasUnsavedChanges(false);
+        if (navigateOnCreate && saved?.id) { navigate(`/projects/record/${saved.id}`, { replace: true }); return true; }
         setProjectStatus("Project created successfully.");
-        navigate("/projects", { replace: true });
+        if (navigateOnCreate) {
+          navigate("/projects", { replace: true });
+        }
+        return true;
       }
     } catch (err) {
       setProjectError(err.message || "Save failed.");
+      return false;
     } finally {
       setSavingProject(false);
     }
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    await saveProjectRecord({ navigateOnCreate: true });
+  };
+
+  const handleBackToList = () => {
+    if (!hasUnsavedChanges) {
+      navigate("/projects");
+      return;
+    }
+    setBackConfirmOpen(true);
   };
 
   // Add quotation handler
@@ -536,7 +558,7 @@ function ProjectsAddPage() {
   }, [loadCostings]);
 
   return (
-    <section className="module-page">
+    <section className="module-page" onChangeCapture={() => setHasUnsavedChanges(true)}>
       <div className="crud-page__header pq-header">
         <h1 className="module-page__title module-page__title--projects pq-title">
           {isEditMode ? "Project Edit" : "Project Add"}
@@ -557,7 +579,7 @@ function ProjectsAddPage() {
           <button
             type="button"
             className="crud-add-btn"
-            onClick={() => navigate("/projects")}
+            onClick={handleBackToList}
             disabled={savingProject}
           >
             Back to List
@@ -1138,6 +1160,27 @@ function ProjectsAddPage() {
         objectId={projectId}
         recordLabel={formValues.project_id || `#${projectId}`}
         onClose={() => setHistoryOpen(false)}
+      />
+      <ConfirmPopupModal
+        open={backConfirmOpen}
+        title="Unsaved Changes"
+        type="warning"
+        message="You have unsaved changes. Do you want to save this project before going back to the list?"
+        confirmLabel={savingProject ? "Saving..." : "Yes"}
+        cancelLabel="No"
+        confirmDisabled={savingProject}
+        cancelDisabled={savingProject}
+        onConfirm={async () => {
+          const ok = await saveProjectRecord({ navigateOnCreate: false });
+          setBackConfirmOpen(false);
+          if (ok) {
+            navigate("/projects");
+          }
+        }}
+        onCancel={() => {
+          setBackConfirmOpen(false);
+          navigate("/projects");
+        }}
       />
     </section>
   );

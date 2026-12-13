@@ -1,0 +1,359 @@
+name: Elite ERP - Deployment Readiness Test
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - dev
+    paths:
+      - '.github/workflows/deployment-readiness.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: elite-erp-deployment-readiness
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: powershell
+
+jobs:
+  readiness-check:
+    name: Deployment Readiness Check (dev)
+    if: github.ref == 'refs/heads/dev'
+    runs-on: [self-hosted, Windows, X64, elite-erp]
+    timeout-minutes: 15
+
+    steps:
+      - name: A. Runner Verification
+        id: runner_check
+        if: ${{ !cancelled() }}
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          Write-Host "=== Hostname ==="
+          $hostName = hostname
+          if ($LASTEXITCODE -ne 0) { throw "Failed to retrieve hostname." }
+          Write-Host "Hostname: $hostName"
+
+          Write-Host "=== Service Account ==="
+          $account = whoami
+          if ($LASTEXITCODE -ne 0) { throw "Failed to retrieve current Windows user." }
+          Write-Host "Account: $account"
+
+          Write-Host "=== Toolchain Availability ==="
+          $pyVer = python --version 2>&1
+          if ($LASTEXITCODE -ne 0) { throw "Python is not available in PATH." }
+          Write-Host "Python: $pyVer"
+
+          $gitVer = git --version 2>&1
+          if ($LASTEXITCODE -ne 0) { throw "Git is not available in PATH." }
+          Write-Host "Git: $gitVer"
+
+          $nodeVer = node --version 2>&1
+          if ($LASTEXITCODE -ne 0) { throw "Node.js is not available in PATH." }
+          Write-Host "Node.js: $nodeVer"
+
+          $npmVer = npm.cmd --version 2>&1
+          if ($LASTEXITCODE -ne 0) { throw "npm is not available in PATH." }
+          Write-Host "npm: $npmVer"
+
+      - name: B. Repository Verification
+        id: repo_check
+        if: ${{ !cancelled() }}
+        env:
+          GIT_TERMINAL_PROMPT: '0'
+          GCM_INTERACTIVE: 'Never'
+        run: |
+          $ErrorActionPreference = "Stop"
+          $projectDir = "C:\Users\Administrator\Documents\antigravity_projects\elite_erp"
+
+          if (-not (Test-Path -LiteralPath $projectDir -PathType Container)) {
+            throw "Project directory not accessible: $projectDir"
+          }
+          Write-Host "Project directory accessible: $projectDir"
+
+          $branchOutput = & git -C $projectDir rev-parse --abbrev-ref HEAD 2>&1
+          if ($LASTEXITCODE -ne 0) {
+            $errText = ($branchOutput | Out-String).Trim()
+            if ($errText -match "dubious ownership" -or $errText -match "safe\.directory") {
+              Write-Error "Git reported unsafe repository ownership for '$projectDir'. Resolve repository ownership manually without modifying global Git config automatically. Details: $errText"
+            }
+            throw "Failed to determine Git branch: $errText"
+          }
+          $currentBranch = ($branchOutput | Out-String).Trim()
+          Write-Host "Current Git branch: $currentBranch"
+          if ($currentBranch -ne "dev") {
+            throw "Expected Git branch 'dev', but found '$currentBranch'."
+          }
+
+          Write-Host "=== Git Status ==="
+          $statusOutput = & git -C $projectDir status --short --branch 2>&1
+          if ($LASTEXITCODE -ne 0) {
+            throw "git status failed: $($statusOutput | Out-String)"
+          }
+          $statusOutput | ForEach-Object { Write-Host $_ }
+
+          Write-Host "=== Remote Repository Read Access ==="
+          $remoteOutput = & git -C $projectDir ls-remote origin HEAD 2>&1
+          if ($LASTEXITCODE -ne 0) {
+            throw "git ls-remote origin HEAD failed: $($remoteOutput | Out-String)"
+          }
+          $remoteOutput | ForEach-Object { Write-Host $_ }
+
+      - name: C. Folder Permission Verification
+        id: folder_check
+        if: ${{ !cancelled() }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $dirs = @(
+            "C:\Users\Administrator\Documents\antigravity_projects\elite_erp",
+            "C:\ERP-Backups\database",
+            "C:\ERP-Backups\application",
+            "C:\ERP-Backups\deployment-logs"
+          )
+
+          foreach ($dir in $dirs) {
+            if (-not (Test-Path -LiteralPath $dir -PathType Container)) {
+              throw "Required directory does not exist or is not accessible: $dir"
+            }
+            $guid = [guid]::NewGuid().ToString("N")
+            $tempFile = Join-Path $dir ".readiness_perm_test_${env:GITHUB_RUN_ID}_${guid}.tmp"
+            $expected = "readiness-check-$guid"
+            try {
+              Set-Content -LiteralPath $tempFile -Value $expected -Encoding UTF8 -NoNewline
+              $actual = Get-Content -LiteralPath $tempFile -Raw
+              if ($actual -ne $expected) {
+                throw "Read/write verification mismatch in directory: $dir"
+              }
+              Write-Host "Verified read/write permissions: $dir"
+            } finally {
+              if (Test-Path -LiteralPath $tempFile) {
+                Remove-Item -LiteralPath $tempFile -Force
+              }
+            }
+          }
+
+      - name: D. Django Validation
+        id: django_check
+        if: ${{ !cancelled() }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $projectDir = "C:\Users\Administrator\Documents\antigravity_projects\elite_erp"
+          $djangoDir = Join-Path $projectDir "erp"
+          $venvPython = Join-Path $djangoDir ".venv\Scripts\python.exe"
+
+          if (-not (Test-Path -LiteralPath $venvPython -PathType Leaf)) {
+            throw "Virtual environment Python not found: $venvPython"
+          }
+
+          $pyVer = & $venvPython --version 2>&1
+          if ($LASTEXITCODE -ne 0) { throw "Failed to query virtualenv Python version." }
+          Write-Host "Venv Python: $pyVer"
+
+          $djVer = & $venvPython -c "import django; print(django.get_version())" 2>&1
+          if ($LASTEXITCODE -ne 0) { throw "Failed to query Django version: $($djVer | Out-String)" }
+          Write-Host "Django version: $djVer"
+
+          Push-Location $djangoDir
+          try {
+            Write-Host "=== Running manage.py check ==="
+            & $venvPython manage.py check
+            if ($LASTEXITCODE -ne 0) {
+              throw "Django manage.py check failed with exit code $LASTEXITCODE."
+            }
+
+            Write-Host "=== Verifying Django ORM Database Connectivity ==="
+            & $venvPython manage.py shell -c "from django.db import connections; conn = connections['default']; conn.ensure_connection(); cur = conn.cursor(); cur.execute('SELECT 1'); print('ORM DB check OK:', cur.fetchone()[0])"
+            if ($LASTEXITCODE -ne 0) {
+              throw "Django ORM database connectivity check failed with exit code $LASTEXITCODE."
+            }
+          } finally {
+            Pop-Location
+          }
+
+      - name: E. Automated PostgreSQL Backup
+        id: pg_backup
+        if: ${{ !cancelled() }}
+        env:
+          DB_USER: ${{ secrets.ERP_DB_USER }}
+          DB_PASS: ${{ secrets.ERP_DB_PASSWORD }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $pgDump = "C:\Program Files\PostgreSQL\18\bin\pg_dump.exe"
+          $pgRestore = "C:\Program Files\PostgreSQL\18\bin\pg_restore.exe"
+          $backupDir = "C:\ERP-Backups\database"
+          $dbName = "erp_003"
+          $dbHost = "localhost"
+          $dbPort = "5432"
+
+          if ([string]::IsNullOrWhiteSpace($env:DB_USER) -or [string]::IsNullOrWhiteSpace($env:DB_PASS)) {
+            throw "Database secrets ERP_DB_USER and ERP_DB_PASSWORD must be configured."
+          }
+          if (-not (Test-Path -LiteralPath $pgDump -PathType Leaf)) {
+            throw "pg_dump utility not found at: $pgDump"
+          }
+          if (-not (Test-Path -LiteralPath $pgRestore -PathType Leaf)) {
+            throw "pg_restore utility not found at: $pgRestore"
+          }
+          if (-not (Test-Path -LiteralPath $backupDir -PathType Container)) {
+            throw "Database backup directory not found: $backupDir"
+          }
+
+          Write-Host "=== Verifying Backup Directory ACL ==="
+          $authorizedSids = @("S-1-5-32-544", "S-1-5-18", "S-1-5-20")
+          $acl = Get-Acl -LiteralPath $backupDir
+          $unauthorized = @()
+          foreach ($rule in $acl.Access) {
+            if ($rule.AccessControlType -ne [System.Security.AccessControl.AccessControlType]::Allow) {
+              continue
+            }
+            $sid = if ($rule.IdentityReference -is [System.Security.Principal.SecurityIdentifier]) {
+              $rule.IdentityReference.Value
+            } else {
+              $rule.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value
+            }
+            if ($authorizedSids -notcontains $sid) {
+              $unauthorized += "$($rule.IdentityReference.Value) ($sid)"
+            }
+          }
+          if ($unauthorized.Count -gt 0) {
+            $uniqueUnauthorized = ($unauthorized | Sort-Object -Unique) -join ", "
+            throw "Unauthorized Allow permissions found on '$backupDir': $uniqueUnauthorized"
+          }
+          Write-Host "Backup directory ACL verified (only authorized SIDs have Allow access)."
+
+          $timestamp = Get-Date -Format "yyyyMMdd_HHmmss"
+          $runId = if ($env:GITHUB_RUN_ID) { $env:GITHUB_RUN_ID } else { "local" }
+          $runAttempt = if ($env:GITHUB_RUN_ATTEMPT) { $env:GITHUB_RUN_ATTEMPT } else { "1" }
+          $backupName = "erp_003_readiness_${timestamp}_run${runId}_attempt${runAttempt}.backup"
+          $partialName = "${backupName}.partial"
+          $partialPath = Join-Path $backupDir $partialName
+          $backupPath = Join-Path $backupDir $backupName
+          $backupValidated = $false
+
+          try {
+            $env:PGPASSWORD = $env:DB_PASS
+            & $pgDump --host=$dbHost --port=$dbPort --username=$env:DB_USER --format=custom --no-password --file=$partialPath $dbName
+            if ($LASTEXITCODE -ne 0) {
+              throw "pg_dump failed with exit code $LASTEXITCODE."
+            }
+
+            if (-not (Test-Path -LiteralPath $partialPath -PathType Leaf)) {
+              throw "Expected partial backup file was not created: $partialPath"
+            }
+
+            $fileInfo = Get-Item -LiteralPath $partialPath
+            if ($fileInfo.Length -le 0) {
+              throw "Backup file is empty (0 bytes): $partialPath"
+            }
+
+            $listOutput = & $pgRestore --list $partialPath 2>&1
+            if ($LASTEXITCODE -ne 0) {
+              throw "pg_restore --list failed with exit code $LASTEXITCODE."
+            }
+
+            Move-Item -LiteralPath $partialPath -Destination $backupPath -Force
+            $backupValidated = $true
+
+            $finalInfo = Get-Item -LiteralPath $backupPath
+            $sizeKb = [math]::Round($finalInfo.Length / 1KB, 2)
+            $sizeMb = [math]::Round($finalInfo.Length / 1MB, 2)
+            $sizeDisplay = if ($finalInfo.Length -ge 1MB) { "$sizeMb MB ($($finalInfo.Length) bytes)" } else { "$sizeKb KB ($($finalInfo.Length) bytes)" }
+
+            Write-Host "Backup verified: $backupName ($sizeDisplay), archive entries: $($listOutput.Count)"
+            "backup_file=$backupName" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+            "backup_size=$sizeDisplay" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          } finally {
+            if (-not $backupValidated -and (Test-Path -LiteralPath $partialPath -PathType Leaf)) {
+              Remove-Item -LiteralPath $partialPath -Force -ErrorAction SilentlyContinue
+            }
+            Remove-Item Env:\PGPASSWORD -ErrorAction SilentlyContinue
+            Remove-Item Env:\DB_USER -ErrorAction SilentlyContinue
+            Remove-Item Env:\DB_PASS -ErrorAction SilentlyContinue
+          }
+
+      - name: F. Application Health Verification
+        id: app_health
+        if: ${{ !cancelled() }}
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          function Test-TcpPort {
+            param([string]$TargetHost, [int]$Port, [int]$TimeoutMs = 5000)
+            $client = New-Object System.Net.Sockets.TcpClient
+            try {
+              $async = $client.BeginConnect($TargetHost, $Port, $null, $null)
+              $connected = $async.AsyncWaitHandle.WaitOne($TimeoutMs, $false)
+              if (-not $connected) {
+                throw "TCP connection timed out to ${TargetHost}:${Port}"
+              }
+              $client.EndConnect($async)
+              Write-Host "TCP connectivity OK: ${TargetHost}:${Port}"
+            } finally {
+              $client.Close()
+            }
+          }
+
+          Test-TcpPort -TargetHost "127.0.0.1" -Port 8000
+          Test-TcpPort -TargetHost "localhost" -Port 5173
+
+          $backendUrl = "http://127.0.0.1:8000/api/auth/csrf/"
+          $backendResp = Invoke-WebRequest -Uri $backendUrl -Method Get -UseBasicParsing -TimeoutSec 10
+          if ($backendResp.StatusCode -lt 200 -or $backendResp.StatusCode -ge 400) {
+            throw "Backend HTTP check returned status $($backendResp.StatusCode) for $backendUrl"
+          }
+          Write-Host "Backend HTTP OK ($($backendResp.StatusCode)): $backendUrl"
+
+          $frontendUrl = "http://localhost:5173/"
+          $frontendResp = Invoke-WebRequest -Uri $frontendUrl -Method Get -UseBasicParsing -TimeoutSec 10
+          if ($frontendResp.StatusCode -lt 200 -or $frontendResp.StatusCode -ge 400) {
+            throw "Frontend HTTP check returned status $($frontendResp.StatusCode) for $frontendUrl"
+          }
+          Write-Host "Frontend HTTP OK ($($frontendResp.StatusCode)): $frontendUrl"
+
+      - name: G. Deployment Readiness Summary
+        if: always()
+        env:
+          OUTCOME_RUNNER: ${{ steps.runner_check.outcome }}
+          OUTCOME_REPO: ${{ steps.repo_check.outcome }}
+          OUTCOME_FOLDER: ${{ steps.folder_check.outcome }}
+          OUTCOME_DJANGO: ${{ steps.django_check.outcome }}
+          OUTCOME_BACKUP: ${{ steps.pg_backup.outcome }}
+          OUTCOME_HEALTH: ${{ steps.app_health.outcome }}
+          BACKUP_FILE: ${{ steps.pg_backup.outputs.backup_file }}
+          BACKUP_SIZE: ${{ steps.pg_backup.outputs.backup_size }}
+        run: |
+          function Format-Result([string]$outcome) {
+            if ($outcome -eq "success") { return "PASS" }
+            if ($outcome -eq "skipped") { return "SKIPPED" }
+            return "FAIL"
+          }
+
+          $bFile = if ([string]::IsNullOrWhiteSpace($env:BACKUP_FILE)) { "N/A" } else { $env:BACKUP_FILE }
+          $bSize = if ([string]::IsNullOrWhiteSpace($env:BACKUP_SIZE)) { "N/A" } else { $env:BACKUP_SIZE }
+
+          $summary = @"
+          ## Elite ERP - Deployment Readiness Summary
+
+          - **Branch**: ``${{ github.ref_name }}``
+          - **Runner**: ``${{ runner.name }}``
+          - **Run ID**: ``${{ github.run_id }}``
+
+          | Step | Check | Result |
+          | --- | --- | --- |
+          | A | Runner Verification | **$(Format-Result $env:OUTCOME_RUNNER)** |
+          | B | Repository Verification | **$(Format-Result $env:OUTCOME_REPO)** |
+          | C | Folder Permission Verification | **$(Format-Result $env:OUTCOME_FOLDER)** |
+          | D | Django Validation | **$(Format-Result $env:OUTCOME_DJANGO)** |
+          | E | Automated PostgreSQL Backup | **$(Format-Result $env:OUTCOME_BACKUP)** |
+          | F | Application Health Verification | **$(Format-Result $env:OUTCOME_HEALTH)** |
+
+          ### PostgreSQL Backup Artifact
+          - **Filename**: ``$bFile``
+          - **Size**: ``$bSize``
+          "@
+
+          $summary | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append

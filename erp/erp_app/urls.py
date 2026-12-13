@@ -81,6 +81,8 @@ from .views import (
     create_lce_estimate_api_view,
     create_lca_charge_type_option_api_view,
     create_lca_actuals_api_view,
+    check_lca_delete_api_view,
+    check_lca_downstream_api_view,
     lca_actuals_meta_api_view,
     lca_actuals_record_api_view,
     lca_purchase_items_api_view,
@@ -121,6 +123,7 @@ from .views import (
     item_costing_cost_preview_api_view,
     lab_furniture_item_detail_api_view,
     lce_cost_detail_api_view,
+    check_lce_downstream_api_view,
     lce_estimate_meta_api_view,
     lce_estimate_record_api_view,
     lce_items_api_view,
@@ -531,6 +534,11 @@ urlpatterns = [
         name="api-lce-estimates-record",
     ),
     path(
+        "api/lce-estimates/record/<int:lce_id>/downstream-check/",
+        check_lce_downstream_api_view,
+        name="api-lce-estimates-downstream-check",
+    ),
+    path(
         "api/lce-estimates/purchase-items/<int:purchase_id>/",
         lce_purchase_items_api_view,
         name="api-lce-purchase-items",
@@ -581,6 +589,16 @@ urlpatterns = [
         "api/lca/record/<int:lca_id>/",
         lca_actuals_record_api_view,
         name="api-lca-record",
+    ),
+    path(
+        "api/lca/record/<int:lca_id>/delete-check/",
+        check_lca_delete_api_view,
+        name="api-lca-delete-check",
+    ),
+    path(
+        "api/lca/downstream-check/",
+        check_lca_downstream_api_view,
+        name="api-lca-downstream-check",
     ),
     path(
         "api/lca/purchase-items/<int:purchase_id>/",

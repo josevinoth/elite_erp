@@ -15,6 +15,7 @@ import { exportRowsToExcel } from "../utils/exportToExcel";
 import { downloadCutOptimiserPdf } from "../utils/cutOptimiserReport";
 import { buildPackedSheetsForScenario as buildPackedSheetsForScenarioV2, summarizeCutOrientations } from "../utils/cutPackingEngine";
 import eliteLogo from "../assets/logos/elite_logo.png";
+import ConfirmPopupModal from "../components/ConfirmPopupModal";
 
 const CUT_OPTIMISER_DRAFT_KEY = "elite_erp_cut_optimiser_draft_v1";
 
@@ -325,6 +326,7 @@ function CutOptimiserPage() {
   const [draftStatus, setDraftStatus] = useState("");
   const [revision, setRevision] = useState("1");
   const [isDirty, setIsDirty] = useState(false);
+  const [backConfirmOpen, setBackConfirmOpen] = useState(false);
 
   const unitOptions = useMemo(
     () => Object.keys(UNIT_TO_MM).map((u) => ({ value: u, label: UNIT_LABELS[u] })),
@@ -892,7 +894,19 @@ function CutOptimiserPage() {
         <h1 className="module-page__title module-page__title--cutting" style={{ margin: 0 }}>
           {isEditMode ? "Cut Optimiser Edit" : "Cut Optimiser Add"}
         </h1>
-        <button type="button" className="crud-add-btn" onClick={onBackToList}>Back to List</button>
+        <button
+          type="button"
+          className="crud-add-btn"
+          onClick={() => {
+            if (!isDirty) {
+              onBackToList();
+              return;
+            }
+            setBackConfirmOpen(true);
+          }}
+        >
+          Back to List
+        </button>
       </div>
       <p className="module-page__description">
         Add multiple panel cut sizes and multiple raw sheet sizes, then calculate sheet requirement scenarios.
@@ -1189,6 +1203,26 @@ function CutOptimiserPage() {
           )}
         </div>
       </div>
+
+      <ConfirmPopupModal
+        open={backConfirmOpen}
+        title="Unsaved Changes"
+        type="warning"
+        message="You have unsaved changes. Do you want to save this record before going back to the list?"
+        confirmLabel="Yes"
+        cancelLabel="No"
+        onConfirm={async () => {
+          const ok = await onSaveRecord({ redirectToList: true });
+          setBackConfirmOpen(false);
+          if (ok) {
+            onBackToList();
+          }
+        }}
+        onCancel={() => {
+          setBackConfirmOpen(false);
+          onBackToList();
+        }}
+      />
     </section>
   );
 }
