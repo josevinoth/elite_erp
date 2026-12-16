@@ -92,7 +92,7 @@ def _serialize_purchase_item(item):
         if getattr(item.vendor_detail, "invoice_date", None):
             p_date = str(item.vendor_detail.invoice_date)
         elif getattr(item.vendor_detail, "created_at", None):
-            p_date = item.vendor_detail.created_at.strftime("%Y-%m-%d")
+            p_date = item.vendor_detail.created_at.strftime("%d-%m-%Y")
 
     qty = Decimal(str(item.purchase_qty if getattr(item, "purchase_qty", None) not in (None, "", 0, Decimal("0")) else (item.quantity or 0)))
     unit_price = Decimal(str(item.unit_price or 0))
@@ -408,7 +408,7 @@ def _serialize_list_row(obj):
         "total": str(obj.total),
         "updated_by": _clean_user_display(obj.created_by),
         "updated_at": obj.updated_at.isoformat() if obj.updated_at else "",
-        "updated_on": obj.updated_at.strftime("%Y-%m-%d %H:%M:%S") if obj.updated_at else "",
+        "updated_on": obj.updated_at.strftime("%d-%m-%Y %H:%M") if obj.updated_at else "",
     }
 
 
@@ -544,13 +544,14 @@ def _simulated_stats_for_master(item_master, simulated_by_sp_id):
 
 def _compute_lca_downstream_impact(item_ids, cost_factor, current_lca_id=None):
     from ..sub_models import LCEEstimateItem
-    from .lce_estimate_api import check_lce_item_wip_usage
+    from .lce_estimate_api import check_lce_item_wip_usage, format_lce_number
 
     sp_items = list(
         StockPurchaseItem.objects.filter(id__in=item_ids).select_related("item_code")
     )
     simulated_by_sp_id = {}
     masters_by_id = {}
+    unit_cost_by_master_id = {}
     for sp in sp_items:
         master = getattr(sp, "item_code", None)
         if not master:
@@ -559,6 +560,8 @@ def _compute_lca_downstream_impact(item_ids, cost_factor, current_lca_id=None):
         qty = Decimal(str(sp.purchase_qty or sp.quantity or 0))
         lca_total = Decimal(str(sp.total_price or 0)) * cost_factor
         unit_cost = (lca_total / qty).quantize(Decimal("0.001")) if qty > 0 else Decimal("0.000")
+        if unit_cost > unit_cost_by_master_id.get(master.id, Decimal("0.000")):
+            unit_cost_by_master_id[master.id] = unit_cost
         simulated_by_sp_id[sp.id] = {
             "cost": unit_cost,
             "lca_id": current_lca_id,
@@ -587,6 +590,15 @@ def _compute_lca_downstream_impact(item_ids, cost_factor, current_lca_id=None):
             if current_master_lce is not None
             else Decimal("0.00")
         )
+        new_lca_unit_cost = unit_cost_by_master_id.get(master_id, Decimal("0.000"))
+        new_lca_unit_cost_2 = new_lca_unit_cost.quantize(Decimal("0.01"))
+        existing_max_lce_cost = max(
+            [Decimal(str(li.lce_cost or 0)).quantize(Decimal("0.01")) for li in lce_items]
+            + [current_master_lce_dec]
+        )
+        unit_lca_exceeds_max_lce = (
+            existing_max_lce_cost > Decimal("0.00") and new_lca_unit_cost > existing_max_lce_cost
+        )
 
         for lce_item in lce_items:
             old_actual = Decimal(str(lce_item.actual_cost or 0)).quantize(Decimal("0.01"))
@@ -598,19 +610,24 @@ def _compute_lca_downstream_impact(item_ids, cost_factor, current_lca_id=None):
 
             actual_will_increase = old_actual < max_cost
             new_actual = max_cost if actual_will_increase else old_actual
-            new_lce = (new_actual * est_cf).quantize(Decimal("0.01")) if actual_will_increase else old_lce
+            recalc_lce = (new_actual * est_cf).quantize(Decimal("0.01")) if actual_will_increase else old_lce
+            new_lce = max(recalc_lce, new_lca_unit_cost_2) if unit_lca_exceeds_max_lce else recalc_lce
+            lce_will_increase = old_lce < new_lce
             will_update_master = (
                 (current_master_lce is None or current_master_lce_dec < new_lce)
                 and new_lce > Decimal("0.00")
             )
 
-            if actual_will_increase or will_update_master:
+            if unit_lca_exceeds_max_lce or actual_will_increase or lce_will_increase or will_update_master:
                 has_blocking_or_cost_impact = True
                 lce_updates.append({
                     "item_code": master.item_code,
                     "item_name": master.item_name,
                     "lce_id": lce_item.lce_estimate_id,
-                    "lce_code": f"LCE_{lce_item.lce_estimate_id:03d}" if lce_item.lce_estimate_id else "",
+                    "lce_code": format_lce_number(lce_item.lce_estimate) if lce_item.lce_estimate_id else "",
+                    "unit_lca_cost_omr": str(new_lca_unit_cost),
+                    "existing_max_lce_cost": str(existing_max_lce_cost),
+                    "lca_exceeds_lce": unit_lca_exceeds_max_lce,
                     "old_min_cost": str(lce_item.min_cost),
                     "new_min_cost": str(min_cost),
                     "old_max_cost": str(lce_item.max_cost),
@@ -633,7 +650,7 @@ def _compute_lca_downstream_impact(item_ids, cost_factor, current_lca_id=None):
 def _apply_lca_downstream_updates(actuals, item_ids, apply_cost_updates=True):
     from ..sub_models import LCEEstimate, LCEEstimateItem, ProjectCostingItemInfo
     from ..sub_models.project_quotation_items_mod import ProjectQuotationItemInfo
-    from .lce_estimate_api import _calculate_item_purchase_stats, check_lce_item_wip_usage
+    from .lce_estimate_api import _calculate_item_purchase_stats, check_lce_item_wip_usage, format_lce_number
     from .stock_purchase_api import _recalculate_lce_estimate_from_items
 
     sp_items = list(
@@ -660,32 +677,42 @@ def _apply_lca_downstream_updates(actuals, item_ids, apply_cost_updates=True):
         if not lce_items:
             continue
 
+        sp_qty = Decimal(str(sp.purchase_qty or sp.quantity or 0))
+        sp_unit_lca_omr = (
+            (Decimal(str(sp.lca_cost or 0)) / sp_qty).quantize(Decimal("0.01"))
+            if sp_qty > Decimal("0")
+            else Decimal("0.00")
+        )
+
         wip_projects = check_lce_item_wip_usage(master)
         for lce_item in lce_items:
             old_actual = Decimal(str(lce_item.actual_cost or 0)).quantize(Decimal("0.01"))
             old_lce = Decimal(str(lce_item.lce_cost or 0)).quantize(Decimal("0.01"))
 
             # Always keep min/max cost and LCA references synced
-            if apply_cost_updates and max_cost > Decimal("0.00") and old_actual < max_cost:
+            if apply_cost_updates and ((max_cost > Decimal("0.00") and old_actual < max_cost) or sp_unit_lca_omr > old_lce):
                 qty = Decimal(str(lce_item.quantity if lce_item.quantity not in (None, "") else 1))
-                new_total_cost = (max_cost * qty).quantize(Decimal("0.01"))
+                next_actual = max(old_actual, max_cost)
+                new_total_cost = (next_actual * qty).quantize(Decimal("0.01"))
                 LCEEstimateItem.objects.filter(pk=lce_item.pk).update(
                     min_cost=min_cost,
                     max_cost=max_cost,
                     min_lca_actuals_id=min_lca_id,
                     max_lca_actuals_id=max_lca_id,
-                    actual_cost=max_cost,
+                    actual_cost=next_actual,
                     total_cost=new_total_cost,
                 )
                 new_lce_cost = old_lce
                 if lce_item.lce_estimate:
                     recalc_map = _recalculate_lce_estimate_from_items(lce_item.lce_estimate)
-                    new_lce_cost = recalc_map.get(lce_item.pk, old_lce)
+                    new_lce_cost = max(recalc_map.get(lce_item.pk, old_lce), sp_unit_lca_omr)
+                    if new_lce_cost > recalc_map.get(lce_item.pk, old_lce):
+                        LCEEstimateItem.objects.filter(pk=lce_item.pk).update(lce_cost=new_lce_cost)
                     if lce_item.lce_estimate.item_code_id == master.pk:
                         LCEEstimate.objects.filter(pk=lce_item.lce_estimate_id).update(
                             min_cost=min_cost,
                             max_cost=max_cost,
-                            actual_cost=max_cost,
+                            actual_cost=next_actual,
                             total_cost=new_total_cost,
                             lce_cost=new_lce_cost,
                         )
@@ -712,7 +739,7 @@ def _apply_lca_downstream_updates(actuals, item_ids, apply_cost_updates=True):
 
                 applied_updates.append({
                     "item_code": master.item_code,
-                    "lce_code": f"LCE_{lce_item.lce_estimate_id:03d}" if lce_item.lce_estimate_id else "",
+                    "lce_code": format_lce_number(lce_item.lce_estimate) if lce_item.lce_estimate_id else "",
                     "new_actual_cost": str(max_cost),
                     "new_lce_cost": str(new_lce_cost),
                     "wip_projects": wip_projects,
@@ -944,10 +971,11 @@ def check_lca_delete_api_view(request, lca_id):
         )
 
     if ctx["lce_refs"]:
+        from .lce_estimate_api import format_lce_number
         details = []
         seen = set()
         for ref in ctx["lce_refs"]:
-            lce_label = f"LCE_{ref.lce_estimate_id:03d}"
+            lce_label = format_lce_number(ref.lce_estimate)
             item_code = ref.item_code.item_code if ref.item_code else ""
             item_name = ref.item_name or (ref.item_code.item_name if ref.item_code else "")
             line = f"{lce_label} — {item_code} ({item_name})" if item_code else lce_label

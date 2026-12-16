@@ -1336,6 +1336,24 @@ export async function updateLabFurnitureItemCategory(id, payload) {
   return parseJson(res);
 }
 
+export async function deleteLabFurnitureItemCategory(id) {
+  const headers = await csrfHeaders();
+  delete headers["Content-Type"];
+  const res = await fetch(`/api/lab-furniture-item-categories/${id}/`, {
+    method: "DELETE",
+    credentials: "include",
+    headers,
+  });
+  return parseJson(res);
+}
+
+export async function checkLabFurnitureItemCategoryDownstream(id) {
+  const res = await fetch(`/api/lab-furniture-item-categories/${id}/downstream-check/`, {
+    credentials: "include",
+  });
+  return parseJson(res);
+}
+
 // ── Stock Purchase ────────────────────────────────────────
 export async function listStockPurchases() {
   const res = await fetch("/api/stock-purchases/", { credentials: "include" });

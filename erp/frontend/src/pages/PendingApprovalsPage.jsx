@@ -16,6 +16,7 @@ import { Card, CardBody, CardHeader } from "../components/Card";
 import ConfirmPopupModal from "../components/ConfirmPopupModal";
 import { approveRegistration, listPendingRegistrations } from "../services/authApi";
 import { exportRowsToExcel } from "../utils/exportToExcel";
+import { formatDateTimeDMY } from "../utils/dateUtils";
 
 const EXPORT_COLUMNS = [
   { key: "username", label: "Username" },
@@ -23,24 +24,7 @@ const EXPORT_COLUMNS = [
   { key: "date_joined", label: "Registered On" },
 ];
 
-const formatDate = (val) => {
-  if (!val) return "-";
-  try {
-    const d = new Date(val);
-    if (!Number.isNaN(d.getTime())) {
-      return d.toLocaleDateString("en-US", {
-        year: "numeric",
-        month: "short",
-        day: "numeric",
-        hour: "2-digit",
-        minute: "2-digit",
-      });
-    }
-  } catch (_e) {
-    // fallback to original string
-  }
-  return String(val);
-};
+const formatDate = (val) => formatDateTimeDMY(val) || "-";
 
 function PendingApprovalsPage() {
   const [rows, setRows] = useState([]);

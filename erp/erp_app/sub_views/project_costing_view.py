@@ -88,7 +88,7 @@ class ProjectCostingSummaryView:
 
     def _serialize_summary(self, summary):
         data = ProjectCostingSummarySerializer(summary, context=self.get_serializer_context()).data
-        data["updated_on"] = summary.updated_at.strftime("%Y-%m-%d %H:%M:%S") if getattr(summary, "updated_at", None) else None
+        data["updated_on"] = summary.updated_at.strftime("%d-%m-%Y %H:%M") if getattr(summary, "updated_at", None) else None
         if not data.get("updated_by"):
             data["updated_by"] = getattr(summary.project, "created_by", None) or "—"
         return data

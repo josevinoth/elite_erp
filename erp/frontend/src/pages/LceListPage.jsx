@@ -15,13 +15,23 @@ const COLUMNS = [
   { key: "updated_on", label: "Updated On", align: "center", headerAlign: "center" },
 ];
 
+const formatLceIdFallback = (row) => {
+  const rawDt = row?.created_at || row?.updated_at;
+  const dt = rawDt ? new Date(rawDt) : new Date();
+  const validDt = Number.isNaN(dt.getTime()) ? new Date() : dt;
+  const yy = String(validDt.getFullYear()).slice(-2);
+  const mm = String(validDt.getMonth() + 1).padStart(2, "0");
+  const dd = String(validDt.getDate()).padStart(2, "0");
+  return `LCE${yy}${mm}${dd}_${String(row?.id ?? "").padStart(2, "0")}`;
+};
+
 function LceListPage() {
   const fetchRows = useCallback(async () => {
     const data = await listLceEstimates();
     const rows = Array.isArray(data?.lce_estimates) ? data.lce_estimates : [];
     return rows.map((row) => ({
       ...row,
-      lce_id: row.lce_id || `LCE_${String(row.id).padStart(3, "0")}`,
+      lce_id: row.lce_id || formatLceIdFallback(row),
     }));
   }, []);
 
@@ -36,7 +46,7 @@ function LceListPage() {
       addButtonLabel="Add LCE"
       editButtonTo={(row) => `/projects/costing/record/${row.id}`}
       deleteFn={deleteLceEstimateById}
-      deleteConfirmFn={(row) => `Are you sure you want to delete LCE_${String(row.id).padStart(3, "0")}?`}
+      deleteConfirmFn={(row) => `Are you sure you want to delete ${row.lce_id || formatLceIdFallback(row)}?`}
       showDefaultDelete
       includeAuditColumns={true}
       exportFileName="Landing Cost Estimate (LCE) List"

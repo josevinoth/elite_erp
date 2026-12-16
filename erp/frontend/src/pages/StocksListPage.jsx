@@ -44,6 +44,8 @@ function StocksListPage() {
         const name = (item.item_name || "").trim();
         const combined = [code, cat, name].filter(Boolean).join(" _ ") || "—";
 
+        const hasLca = Boolean(item.lca_actuals_id) && Number(item.lca_total_price_omr ?? item.lca_cost ?? 0) > 0;
+
         flattened.push({
           key: `${purchase.id}-${item.id || item.item_code || item.item_name}`,
           purchase_id: purchase.id,
@@ -58,8 +60,8 @@ function StocksListPage() {
           purchased_qty: item.purchase_qty || item.quantity || "0",
           consumed_qty: item.consumed_qty || "0",
           balance_qty: item.balance_qty || (item.purchase_qty || item.quantity || "0"),
-          unit_price: item.unit_price || "0",
-          total_price: item.total_price || "0",
+          unit_price: hasLca && item.lca_unit_price_omr ? item.lca_unit_price_omr : (item.unit_price || "0"),
+          total_price: hasLca && item.lca_total_price_omr ? item.lca_total_price_omr : (item.total_price || "0"),
           lce_cost: item.lce_cost || "0",
           updated_at: purchase.updated_at || "",
           updated_on: purchase.updated_on || purchase.updated_at || "",
@@ -160,6 +162,7 @@ function StocksListPage() {
       includeAuditColumns={true}
       showDefaultEdit={false}
       showDefaultDelete={false}
+      enableRowClickEdit={false}
       defaultPageSize={20}
       pageSizeOptions={PAGE_SIZE_OPTIONS}
       tableMaxHeight="62vh"

@@ -167,7 +167,7 @@ def _serialize_record(record: Any):
         ],
         "created_at": record.created_at.isoformat() if record.created_at else "",
         "updated_at": record.updated_at.isoformat() if record.updated_at else "",
-        "updated_on": record.updated_at.strftime("%Y-%m-%d %H:%M:%S") if record.updated_at else "",
+        "updated_on": record.updated_at.strftime("%d-%m-%Y %H:%M") if record.updated_at else "",
     }
 
 

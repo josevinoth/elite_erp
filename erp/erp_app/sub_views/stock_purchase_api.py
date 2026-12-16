@@ -184,6 +184,18 @@ def _serialize_item(item, item_master_by_code=None):
     item_type_name = getattr(resolved_item_type, "it_name", None) or "BUY"
     item_type_id = getattr(resolved_item_type, "pk", None)
     purchase_qty = _purchased_qty(item)
+    lca_cost_dec = Decimal(str(getattr(item, "lca_cost", 0) or 0))
+    has_lca = bool(getattr(item, "lca_actuals_id", None)) and lca_cost_dec > Decimal("0")
+    lca_unit_price_omr = (
+        str((lca_cost_dec / purchase_qty).quantize(Decimal("0.001")))
+        if has_lca and purchase_qty > Decimal("0")
+        else None
+    )
+    lca_total_price_omr = (
+        str(lca_cost_dec.quantize(Decimal("0.001")))
+        if has_lca
+        else None
+    )
 
     return {
         "id": item.id,
@@ -200,6 +212,10 @@ def _serialize_item(item, item_master_by_code=None):
         "purchase_qty": str(purchase_qty),
         "unit_price": str(item.unit_price),
         "total_price": str(item.total_price),
+        "lca_actuals_id": getattr(item, "lca_actuals_id", None),
+        "lca_cost": str(lca_cost_dec),
+        "lca_unit_price_omr": lca_unit_price_omr,
+        "lca_total_price_omr": lca_total_price_omr,
         "tax": str(getattr(item, "tax", 0)),
         "total_after_tax": str(getattr(item, "total_after_tax", 0)),
         "lce_cost": str(item.lce_cost),
@@ -253,7 +269,7 @@ def _serialize(obj):
         "total_price": str(first_item.total_price) if first_item else "0",
         "status": None,
         "updated_at": obj.updated_at.isoformat() if obj.updated_at else "",
-        "updated_on": obj.updated_at.strftime("%Y-%m-%d %H:%M:%S") if obj.updated_at else "",
+        "updated_on": obj.updated_at.strftime("%d-%m-%Y %H:%M") if obj.updated_at else "",
         "updated_by": getattr(obj, "updated_by", "") or "",
     }
 
@@ -872,11 +888,12 @@ def _sync_lce_cost_on_purchase(saved_items):
                     ci.cost_per_qty = new_lce_cost
                     ci.save()
 
+                from .lce_estimate_api import format_lce_number
                 updates.append({
                     "item_code": item_master.item_code,
                     "item_name": sp_item.item_name or item_master.item_name,
                     "lce_id": lce_item.lce_estimate_id,
-                    "lce_code": f"LCE_{lce_item.lce_estimate_id:03d}" if lce_item.lce_estimate_id else "",
+                    "lce_code": format_lce_number(lce_item.lce_estimate) if lce_item.lce_estimate_id else "",
                     "old_actual_cost": str(existing_actual_cost),
                     "new_actual_cost": str(max_purchase_cost),
                     "min_purchase_cost": str(min_purchase_cost),
@@ -1193,12 +1210,14 @@ def _get_stock_purchase_downstream_details(obj):
         if sp.item_code_id
     }
 
+    from .lce_estimate_api import format_lce_number
+
     # 1. Direct links on StockPurchaseItem (LCE, LCA)
     for sp in purchase_items:
         grn = sp.grn_number or f"GRN#{sp.id}"
         code_label = (sp.item_code.item_code if sp.item_code else sp.item_name) or "Item"
         if sp.lce_estimate_id:
-            details.append(f"{grn} ({code_label}): Linked in LCE_{sp.lce_estimate_id:03d}")
+            details.append(f"{grn} ({code_label}): Linked in {format_lce_number(sp.lce_estimate)}")
         if sp.lca_actuals_id:
             details.append(f"{grn} ({code_label}): Linked in LCA #{sp.lca_actuals_id}")
 
@@ -1229,7 +1248,7 @@ def _get_stock_purchase_downstream_details(obj):
     if master_item_ids:
         for li in LCEEstimateItem.objects.filter(item_code_id__in=master_item_ids).select_related("lce_estimate")[:25]:
             code_label = code_by_master_id.get(li.item_code_id, f"Item #{li.item_code_id}")
-            details.append(f"Item {code_label}: Referenced in LCE_{li.lce_estimate_id:03d}")
+            details.append(f"Item {code_label}: Referenced in {format_lce_number(li.lce_estimate)}")
 
         for ci in (
             ProjectCostingItemInfo.objects.filter(item_code_id__in=master_item_ids)
@@ -1450,7 +1469,8 @@ def stock_purchase_item_trace_api_view(request, item_id):
     modules = []
     lce = item.lce_estimate
     if lce:
-        lce_code = f"LCE_{lce.pk:03d}"
+        from .lce_estimate_api import format_lce_number
+        lce_code = format_lce_number(lce)
         modules.append(
             {
                 "module": "LCE",

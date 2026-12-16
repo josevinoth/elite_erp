@@ -3,6 +3,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { BsBoxArrowUpRight, BsClockHistory, BsExclamationTriangleFill, BsPencilSquare, BsPlusCircleFill, BsTrashFill, BsXCircleFill } from "react-icons/bs";
 import { Card, CardHeader, CardBody } from "../components/Card";
 import ConfirmPopupModal from "../components/ConfirmPopupModal";
+import DateInput from "../components/DateInput";
 import HistoryModal from "../components/HistoryModal";
 import PageLoader from "../components/PageLoader";
 import StockPurchaseItemModal from "./StockPurchaseItemModal";
@@ -1363,10 +1364,9 @@ function StockPurchaseAddPage() {
                                 </div>
                                 <div className="modal-form__row">
                                     <label className="modal-form__label" htmlFor="sp-invoice-date">Invoice Date</label>
-                                    <input
+                                    <DateInput
                                         id="sp-invoice-date"
                                         name="invoice_date"
-                                        type="date"
                                         className="auth-input"
                                         value={vendorFormValues.invoice_date}
                                         onChange={handleVendorChange}

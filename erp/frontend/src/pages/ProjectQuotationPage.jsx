@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import PageLoader from "../components/PageLoader";
+import { formatDateTimeDMY } from "../utils/dateUtils";
 import {
   BsArrowCounterclockwise,
   BsBoxes,
@@ -1838,7 +1839,7 @@ function ProjectQuotationPage({ projectId = null, embedded = false, onSummarySta
                     <td className="pq-text-right">{row.total_quotation_cost}</td>
                     <td>{getQuotationStatus(row)}</td>
                     <td>{row.updated_by || "—"}</td>
-                    <td>{row.updated_on || (row.updated_at ? new Date(row.updated_at).toLocaleString() : "—")}</td>
+                    <td>{formatDateTimeDMY(row.updated_on || row.updated_at) || "—"}</td>
                     <td className="pq-text-center" onClick={(e) => e.stopPropagation()}>
                       <div className="pq-inline-actions">
                         <button

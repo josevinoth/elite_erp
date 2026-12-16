@@ -23,6 +23,7 @@ import ProjectQuotationPage from "./pages/ProjectQuotationPage";
 import RegisterPage from "./pages/RegisterPage";
 import ResetPasswordPage from "./pages/ResetPasswordPage";
 import StockItemsPage from "./pages/StockItemsPage";
+import ItemCategoryListPage from "./pages/ItemCategoryListPage";
 import StockManufacturePage from "./pages/StockManufacturePage.jsx";
 import StockMaintenancePage from "./pages/StockMaintenancePage";
 import StockPurchaseItemTracePage from "./pages/StockPurchaseItemTracePage.jsx";
@@ -190,6 +191,7 @@ function App() {
                         <Route path="/stocks" element={secureRoute(<StocksListPage/>)}/>
                         <Route path="/items-to-order" element={secureRoute(<ItemsToOrderListPage/>)}/>
                         <Route path="/stock-maintenance" element={secureRoute(<StockMaintenancePage/>)}/>
+                        <Route path="/item-categories" element={secureRoute(<ItemCategoryListPage/>)}/>
                         <Route path="/stock-items" element={secureRoute(<StockItemsPage/>)}/>
                         <Route path="/stock-manufacture" element={secureRoute(<StockManufacturePage/>)}/>
                         <Route path="/cdc-team-expence" element={cdcTeamRoute(<CdcTeamExpencePage/>)}/>

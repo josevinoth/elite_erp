@@ -74,6 +74,11 @@ export const homeNavItems = [
     disableParentNavigation: true,
     children: [
       {
+        label: "Item Category",
+        to: "/item-categories",
+        icon: "itemCategory",
+      },
+      {
         label: "Item Master",
         to: "/stock-items",
         icon: "itemMaster",

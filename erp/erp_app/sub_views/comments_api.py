@@ -168,7 +168,7 @@ def _serialize(comment_obj, request=None):
         "can_edit": can_edit,
         "created_at": created_at_dt.isoformat() if created_at_dt else "",
         "updated_at": updated_at_dt.isoformat() if updated_at_dt else "",
-        "updated_on": updated_at_dt.strftime("%Y-%m-%d %H:%M:%S") if updated_at_dt else "",
+        "updated_on": updated_at_dt.strftime("%d-%m-%Y %H:%M") if updated_at_dt else "",
     }
 
 

@@ -6,6 +6,7 @@
  */
 
 import { useMemo, useState } from "react";
+import DateInput from "./DateInput";
 import {
   Bar,
   BarChart,
@@ -102,16 +103,14 @@ export function ChartFilters({ filterDefs, values, onChange, onClear }) {
             <div key={f.key} className="expense-chart__filter-group">
               <label className="expense-chart__filter-label">{f.label}</label>
               <div className="expense-chart__filter-range">
-                <input
-                  type="date"
+                <DateInput
                   className="expense-chart__filter-input"
                   value={values[f.key + "From"] ?? ""}
                   onChange={(e) => onChange(f.key + "From", e.target.value)}
                   title={`${f.label} from`}
                 />
                 <span className="expense-chart__filter-sep">–</span>
-                <input
-                  type="date"
+                <DateInput
                   className="expense-chart__filter-input"
                   value={values[f.key + "To"] ?? ""}
                   onChange={(e) => onChange(f.key + "To", e.target.value)}

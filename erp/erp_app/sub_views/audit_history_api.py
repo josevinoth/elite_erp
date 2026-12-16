@@ -27,7 +27,7 @@ def audit_history_api_view(request):
             "old_value": row.old_value or "—",
             "new_value": row.new_value or "—",
             "updated_by": row.updated_by or "—",
-            "updated_on": row.updated_at.strftime("%Y-%m-%d %H:%M:%S") if row.updated_at else "",
+            "updated_on": row.updated_at.strftime("%d-%m-%Y %H:%M") if row.updated_at else "",
         }
         for row in rows
     ]

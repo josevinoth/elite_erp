@@ -1,6 +1,7 @@
 import {useMemo, useState} from "react";
 import {BsXCircle} from "react-icons/bs";
 import Select from "react-select";
+import DateInput from "./DateInput";
 
 /**
  * Modal for bulk updating selected CDC expense records.
@@ -162,9 +163,8 @@ function BulkUpdateModal({
                         <label className="modal-form__label" htmlFor="bulk-settled-on">
                             Settled On
                         </label>
-                        <input
+                        <DateInput
                             id="bulk-settled-on"
-                            type="date"
                             className={`auth-input${settledBy && !settledOn ? " auth-input--error" : ""}`}
                             value={settledOn}
                             onChange={(e) => setSettledOn(e.target.value)}

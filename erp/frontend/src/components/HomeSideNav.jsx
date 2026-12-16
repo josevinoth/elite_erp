@@ -49,6 +49,7 @@ const iconMap = {
   stockRetrieval: BsArrowCounterclockwise,
   stockAcceptance: BsPersonCheck,
   stockReturn: BsHourglassSplit,
+  itemCategory: BsListTask,
   itemMaster: BsHouseDoor,
   cdcExpense: BsBell,
   task: BsPerson,

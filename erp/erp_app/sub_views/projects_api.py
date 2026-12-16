@@ -119,7 +119,7 @@ def _serialize(project):
         'customer_name': project.customer.name if getattr(project, 'customer', None) else '',
         'customer_code': project.customer.customer_code if getattr(project, 'customer', None) else '',
         'updated_at': project.updated_at.isoformat() if project.updated_at else '',
-        'updated_on': project.updated_at.strftime("%Y-%m-%d %H:%M:%S") if project.updated_at else '',
+        'updated_on': project.updated_at.strftime("%d-%m-%Y %H:%M") if project.updated_at else '',
     }
 
 
@@ -332,7 +332,7 @@ def list_layout_drawing_approvals_api_view(request):
                 'approver_status': drawing.level_one_status.as_name if drawing.level_one_status else '',
                 'updated_by': drawing.level_one_approver.username if drawing.level_one_approver else (drawing.project.updated_by.username if getattr(drawing.project, 'updated_by', None) else ''),
                 'updated_at': drawing.updated_at.isoformat() if drawing.updated_at else '',
-                'updated_on': drawing.updated_at.strftime("%Y-%m-%d %H:%M:%S") if drawing.updated_at else '',
+                'updated_on': drawing.updated_at.strftime("%d-%m-%Y %H:%M") if drawing.updated_at else '',
                 'edit_url': f'/projects/record/{drawing.project_id}?section=layout-drawing&layoutDrawingId={drawing.id}',
             }
         )

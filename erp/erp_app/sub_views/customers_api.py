@@ -63,7 +63,7 @@ def _serialize(customer):
         'email_id': customer.email or '',
         'updated_by': updated_by,
         'updated_at': customer.updated_at.isoformat() if customer.updated_at else '',
-        'updated_on': customer.updated_at.strftime("%Y-%m-%d %H:%M:%S") if customer.updated_at else '',
+        'updated_on': customer.updated_at.strftime("%d-%m-%Y %H:%M") if customer.updated_at else '',
         'projects_count': customer.projects.count() if hasattr(customer, 'projects') else 0,
     }
 

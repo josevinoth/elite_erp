@@ -541,6 +541,27 @@ def _validate_exchange_rates(values, is_omr=False):
     return None
 
 
+def format_lce_number(obj_or_id, created_at=None):
+    if obj_or_id is None:
+        return ""
+    if hasattr(obj_or_id, "pk"):
+        lce_id = obj_or_id.pk
+        dt = created_at or getattr(obj_or_id, "created_at", None) or getattr(obj_or_id, "updated_at", None)
+    else:
+        lce_id = obj_or_id
+        dt = created_at
+    if not lce_id:
+        return ""
+    from django.utils import timezone
+    if dt is not None:
+        if timezone.is_aware(dt):
+            dt = timezone.localtime(dt)
+        date_part = dt.strftime("%y%m%d")
+    else:
+        date_part = timezone.localdate().strftime("%y%m%d")
+    return f"LCE{date_part}_{int(lce_id):02d}"
+
+
 def _serialize(obj):
     linked_items = list(
         StockPurchaseItem.objects.filter(lce_estimate=obj).select_related(
@@ -584,7 +605,8 @@ def _serialize(obj):
         })
     return {
         "id": obj.id,
-        "lce_id": f"LCE_{obj.id:03d}",
+        "lce_id": format_lce_number(obj),
+        "created_at": obj.created_at.isoformat() if obj.created_at else "",
         "items": serialized_items,
         "item_code_id": obj.item_code_id,
         "item_code": obj.item_code.item_code if obj.item_code else "",
@@ -666,7 +688,7 @@ def _serialize_list_row(obj):
 
     return {
         "id": obj.id,
-        "lce_id": f"LCE_{obj.id:03d}",
+        "lce_id": format_lce_number(obj),
         "vendor_name": ", ".join(vendor_names) if vendor_names else "-",
         "reference": ", ".join(references) if references else "-",
         "currency_code": obj.foreign_currency.currency_code if obj.foreign_currency_id and obj.foreign_currency else "-",
@@ -676,7 +698,7 @@ def _serialize_list_row(obj):
         "total": str(obj.total),
         "updated_by": _clean_user_display(obj.created_by) or obj.created_by or "",
         "updated_at": obj.updated_at.isoformat() if obj.updated_at else "",
-        "updated_on": obj.updated_at.strftime("%Y-%m-%d %H:%M:%S") if obj.updated_at else "",
+        "updated_on": obj.updated_at.strftime("%d-%m-%Y %H:%M") if obj.updated_at else "",
     }
 
 
