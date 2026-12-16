@@ -324,6 +324,9 @@ function StockItemsPage() {
         ...FIELDS[6],
         options: uomOptions,
         isClearable: false,
+        default: (
+          uomOptions.find((u) => /\(nos\)/i.test(u.label) || /\bnos\b/i.test(u.label))?.value ?? ""
+        ),
       },
       ...FIELDS.slice(7),
     ],

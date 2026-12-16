@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { listProjects } from '../services/crudApi';
+import { formatDateTimeDMY } from '../utils/dateUtils';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   BsPencilSquare,
@@ -891,7 +892,7 @@ const CutSheetOptimiser = () => {
       doc.setFontSize(10);
       doc.text(`Project: ${projectLabel}`, logoDataUrl ? 27 : margin, currentY);
       currentY += 5;
-      doc.text(`Generated: ${new Date().toLocaleString()}`, logoDataUrl ? 27 : margin, currentY);
+      doc.text(`Generated: ${formatDateTimeDMY(new Date())}`, logoDataUrl ? 27 : margin, currentY);
       currentY += 8;
 
       // Results block

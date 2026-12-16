@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import Select from "react-select";
+import DateInput from "../components/DateInput";
 import PageLoader from "../components/PageLoader";
 import {
   BsChevronDown,
@@ -241,6 +242,13 @@ function applyFormulas(values, settlementRowsWithValue = []) {
   next.balance_payment_value_omr = toFixed(balancePaymentOMR, 3);
   next.total_supplier_price_omr = toFixed(totalSupplierPriceOMR, 3);
   next.customs_duty_omr = toFixed(customsDutyOMR, 3);
+
+  if (isOmrCurrency || advancePayment <= 0) {
+    next.bank_muscat_charge_advance_payment = "0";
+  }
+  if (isOmrCurrency || balancePayment <= 0) {
+    next.bank_muscat_charge_balance_payment = "0";
+  }
 
   next.total = toFixed(
     totalSupplierPriceOMR +
@@ -1791,7 +1799,14 @@ function LCEAddPage() {
     setBackConfirmOpen(true);
   };
 
-  const formatLceId = (id) => `LCE_${String(id).padStart(3, "0")}`;
+  const formatLceId = (id, createdAt) => {
+    const dt = createdAt ? new Date(createdAt) : new Date();
+    const validDt = Number.isNaN(dt.getTime()) ? new Date() : dt;
+    const yy = String(validDt.getFullYear()).slice(-2);
+    const mm = String(validDt.getMonth() + 1).padStart(2, "0");
+    const dd = String(validDt.getDate()).padStart(2, "0");
+    return `LCE${yy}${mm}${dd}_${String(id).padStart(2, "0")}`;
+  };
 
   return (
     <section className="lce-page-container" onChangeCapture={() => setHasUnsavedChanges(true)}>
@@ -2459,7 +2474,7 @@ function LCEAddPage() {
                     <input
                       type="text"
                       className="form-control"
-                      value={lceId ? formatLceId(lceId) : "Auto-generated"}
+                      value={lceId ? (form.lce_id || formatLceId(lceId, form.created_at)) : "Auto-generated"}
                       disabled
                       readOnly
                     />
@@ -2691,10 +2706,10 @@ function LCEAddPage() {
                     <input
                       type="number"
                       step="0.001"
-                      className={`form-control${selectedForeignCurrencyCode === "OMR" ? " lce-input--readonly" : ""}`}
-                      value={form["bank_muscat_charge_advance_payment"]}
-                      disabled={selectedForeignCurrencyCode === "OMR"}
-                      readOnly={selectedForeignCurrencyCode === "OMR"}
+                      className={`form-control${advExchangeDisabled ? " lce-input--readonly" : ""}`}
+                      value={advExchangeDisabled ? "0" : form["bank_muscat_charge_advance_payment"]}
+                      disabled={advExchangeDisabled}
+                      readOnly={advExchangeDisabled}
                       onChange={(e) => handleChange("bank_muscat_charge_advance_payment", e.target.value)}
                     />
                   </div>
@@ -2707,10 +2722,10 @@ function LCEAddPage() {
                     <input
                       type="number"
                       step="0.001"
-                      className={`form-control${selectedForeignCurrencyCode === "OMR" ? " lce-input--readonly" : ""}`}
-                      value={form["bank_muscat_charge_balance_payment"]}
-                      disabled={selectedForeignCurrencyCode === "OMR"}
-                      readOnly={selectedForeignCurrencyCode === "OMR"}
+                      className={`form-control${balExchangeDisabled ? " lce-input--readonly" : ""}`}
+                      value={balExchangeDisabled ? "0" : form["bank_muscat_charge_balance_payment"]}
+                      disabled={balExchangeDisabled}
+                      readOnly={balExchangeDisabled}
                       onChange={(e) => handleChange("bank_muscat_charge_balance_payment", e.target.value)}
                     />
                   </div>
@@ -2911,8 +2926,7 @@ function LCEAddPage() {
                       {settlementRowsWithValue.map((row) => (
                         <tr key={row.rowId}>
                           <td>
-                            <input
-                              type="date"
+                            <DateInput
                               className="form-control"
                               value={row.settlement_date}
                               onChange={(e) =>

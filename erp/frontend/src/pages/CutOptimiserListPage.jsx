@@ -7,16 +7,14 @@ import {
   deleteCutOptimiserRecord,
 } from "../services/crudApi";
 import TableSearchAndDownload from "../components/TableSearchAndDownload";
+import { formatDateTimeDMY } from "../utils/dateUtils";
 
 function formatCutId(cut_optimiser_id) {
   return cut_optimiser_id || "-";
 }
 
 function formatDateTime(value) {
-  if (!value) return "-";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "-";
-  return date.toLocaleString();
+  return formatDateTimeDMY(value) || "-";
 }
 
 function CutOptimiserListPage() {

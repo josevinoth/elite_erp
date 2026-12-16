@@ -137,7 +137,7 @@ function pad2(value) {
 }
 
 function toLocalDateTimeText(dateObj) {
-  return `${dateObj.getFullYear()}-${pad2(dateObj.getMonth() + 1)}-${pad2(dateObj.getDate())} ${pad2(dateObj.getHours())}:${pad2(dateObj.getMinutes())}:${pad2(dateObj.getSeconds())}`;
+  return `${pad2(dateObj.getDate())}-${pad2(dateObj.getMonth() + 1)}-${dateObj.getFullYear()} ${pad2(dateObj.getHours())}:${pad2(dateObj.getMinutes())}`;
 }
 
 function formatDateTimeForTable(value) {
@@ -150,9 +150,15 @@ function formatDateTimeForTable(value) {
     return "";
   }
 
-  const isoLikePattern = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}/;
-  const dateOnlyPattern = /^\d{4}-\d{2}-\d{2}$/;
+  const isoLikePattern = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::\d{2})?/;
+  const dmyLikePattern = /^(\d{2})-(\d{2})-(\d{4})[ T](\d{2}):(\d{2})(?::\d{2})?$/;
+  const dateOnlyPattern = /^(\d{4})-(\d{2})-(\d{2})$/;
   const hasTimezonePattern = /(Z|[+-]\d{2}:?\d{2})$/;
+
+  if (dmyLikePattern.test(text)) {
+    const m = text.match(dmyLikePattern);
+    return `${m[1]}-${m[2]}-${m[3]} ${m[4]}:${m[5]}`;
+  }
 
   if (isoLikePattern.test(text)) {
     const normalizedIso = text.includes("T") ? text : text.replace(" ", "T");
@@ -164,16 +170,13 @@ function formatDateTimeForTable(value) {
       }
     }
 
-    const cleaned = normalizedIso
-      .replace("T", " ")
-      .replace(/([+-]\d{2}:?\d{2}|Z)$/i, "")
-      .split(".")[0]
-      .trim();
-    return cleaned.slice(0, 19);
+    const m = text.match(isoLikePattern);
+    return `${m[3]}-${m[2]}-${m[1]} ${m[4]}:${m[5]}`;
   }
 
   if (dateOnlyPattern.test(text)) {
-    return text;
+    const m = text.match(dateOnlyPattern);
+    return `${m[3]}-${m[2]}-${m[1]}`;
   }
 
   return text;
@@ -1356,24 +1359,34 @@ function CrudPage({
                         style={{ position: "absolute", opacity: 0, pointerEvents: "none", width: 0, height: 0 }}
                       />
 
-                      {field.onAppend ? (
-                        <button
-                          type="button"
-                          className="modal-add-option"
-                          onClick={() => handleAppendOption(field)}
-                        >
-                          + Add
-                        </button>
-                      ) : null}
+                      {(field.onAppend || (field.onEditOption && formValues[field.key])) ? (
+                        <div style={{ display: "inline-flex", alignItems: "center", gap: "0.35rem", flexShrink: 0 }}>
+                          {field.onAppend ? (
+                            <button
+                              type="button"
+                              className="modal-add-option"
+                              style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", padding: "0.45rem 0.6rem" }}
+                              title={`Add ${field.label}`}
+                              aria-label={`Add ${field.label}`}
+                              onClick={() => handleAppendOption(field)}
+                            >
+                              <BsPlusCircleFill size={15} aria-hidden="true" />
+                            </button>
+                          ) : null}
 
-                      {field.onEditOption && formValues[field.key] ? (
-                        <button
-                          type="button"
-                          className="modal-add-option"
-                          onClick={() => handleEditOption(field, resolvedOptions)}
-                        >
-                          Edit
-                        </button>
+                          {field.onEditOption && formValues[field.key] ? (
+                            <button
+                              type="button"
+                              className="modal-add-option"
+                              style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", padding: "0.45rem 0.6rem" }}
+                              title={`Edit ${field.label}`}
+                              aria-label={`Edit ${field.label}`}
+                              onClick={() => handleEditOption(field, resolvedOptions)}
+                            >
+                              <BsPencilSquare size={15} aria-hidden="true" />
+                            </button>
+                          ) : null}
+                        </div>
                       ) : null}
                     </div>
                   ) : field.type === "textarea" ? (

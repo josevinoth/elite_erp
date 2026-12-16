@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import PageLoader from "../components/PageLoader";
 import ConfirmPopupModal from "../components/ConfirmPopupModal";
+import DateInput from "../components/DateInput";
 import {
   BsBoxes,
   BsCashCoin,
@@ -654,14 +655,14 @@ function ProjectsAddPage() {
               <div className="lca-field-pair">
                 <label className="lca-label" htmlFor="proposal-date">Date of Proposal *</label>
                 <div className="lca-input">
-                  <input id="proposal-date" name="proposal_date" type="date" className="auth-input" value={formValues.proposal_date} onChange={handleChange} required />
+                  <DateInput id="proposal-date" name="proposal_date" className="auth-input" value={formValues.proposal_date} onChange={handleChange} required />
                 </div>
               </div>
 
               <div className="lca-field-pair">
                 <label className="lca-label" htmlFor="need-date">Expected Customer Need Date *</label>
                 <div className="lca-input">
-                  <input id="need-date" name="expected_customer_need_date" type="date" className="auth-input" value={formValues.expected_customer_need_date} onChange={handleChange} required />
+                  <DateInput id="need-date" name="expected_customer_need_date" className="auth-input" value={formValues.expected_customer_need_date} onChange={handleChange} required />
                 </div>
               </div>
 
@@ -669,14 +670,14 @@ function ProjectsAddPage() {
               <div className="lca-field-pair">
                 <label className="lca-label" htmlFor="material-required-date">Material Required Date</label>
                 <div className="lca-input">
-                  <input id="material-required-date" name="material_required_date" type="date" className="auth-input" value={formValues.material_required_date} onChange={handleChange} />
+                  <DateInput id="material-required-date" name="material_required_date" className="auth-input" value={formValues.material_required_date} onChange={handleChange} />
                 </div>
               </div>
 
               <div className="lca-field-pair">
                 <label className="lca-label" htmlFor="project-completion-date">Project Completion Date</label>
                 <div className="lca-input">
-                  <input id="project-completion-date" name="project_completion_date" type="date" className="auth-input" value={formValues.project_completion_date} onChange={handleChange} />
+                  <DateInput id="project-completion-date" name="project_completion_date" className="auth-input" value={formValues.project_completion_date} onChange={handleChange} />
                 </div>
               </div>
 
@@ -759,14 +760,14 @@ function ProjectsAddPage() {
               <div className="lca-field-pair">
                 <label className="lca-label" htmlFor="prod-dwg-release-date">Production Drawing Release Date</label>
                 <div className="lca-input">
-                  <input id="prod-dwg-release-date" name="prod_dwg_release_date" type="date" className="auth-input" value={formValues.prod_dwg_release_date} onChange={handleChange} />
+                  <DateInput id="prod-dwg-release-date" name="prod_dwg_release_date" className="auth-input" value={formValues.prod_dwg_release_date} onChange={handleChange} />
                 </div>
               </div>
 
               <div className="lca-field-pair">
                 <label className="lca-label" htmlFor="prod-dwg-release-date-sf">Production Drawing Release Date To Shop Floor</label>
                 <div className="lca-input">
-                  <input id="prod-dwg-release-date-sf" name="prod_dwg_release_date_sf" type="date" className="auth-input" value={formValues.prod_dwg_release_date_sf} onChange={handleChange} />
+                  <DateInput id="prod-dwg-release-date-sf" name="prod_dwg_release_date_sf" className="auth-input" value={formValues.prod_dwg_release_date_sf} onChange={handleChange} />
                 </div>
               </div>
 

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import Select from "react-select";
 import PageLoader from "../components/PageLoader";
+import { formatDateTimeDMY } from "../utils/dateUtils";
 import {
   BsArrowCounterclockwise,
   BsBoxes,
@@ -378,7 +379,7 @@ function ProjectCostingPage({ projectId = null, projectCode = "", embedded = fal
       activeFilters.every(([key, filterValue]) => {
         let val = row?.[key];
         if (key === "updated_on") {
-          val = row?.updated_on || (row?.updated_at ? new Date(row.updated_at).toLocaleString() : "");
+          val = formatDateTimeDMY(row?.updated_on || row?.updated_at);
         } else if (key === "status_name") {
           val = row?.status_name || row?.status || "";
         }
@@ -1710,7 +1711,7 @@ function ProjectCostingPage({ projectId = null, projectCode = "", embedded = fal
                 </tr>
               ) : filteredCostings.map((row) => {
                 const statusName = row.status_name || row.status || "—";
-                const updatedOn = row.updated_at ? new Date(row.updated_at).toLocaleString() : "—";
+                const updatedOn = formatDateTimeDMY(row.updated_on || row.updated_at) || "—";
                 const updatedBy = row.updated_by || "—";
                 return (
                   <tr

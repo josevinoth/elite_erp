@@ -157,8 +157,14 @@ const calculateFormulas = (nextForm) => {
 
   const totalSupplierPriceOmr = advancePaymentValueOmr + balancePaymentValueOmr;
 
-  const bankMuscatAdvance = toNumber(nextForm.bank_muscat_charge_advance_payment);
-  const bankMuscatBalance = toNumber(nextForm.bank_muscat_charge_balance_payment);
+  if (advancePaymentValue <= 0) {
+    nextForm.bank_muscat_charge_advance_payment = "0";
+  }
+  if (balancePaymentValue <= 0) {
+    nextForm.bank_muscat_charge_balance_payment = "0";
+  }
+  const bankMuscatAdvance = advancePaymentValue <= 0 ? 0 : toNumber(nextForm.bank_muscat_charge_advance_payment);
+  const bankMuscatBalance = balancePaymentValue <= 0 ? 0 : toNumber(nextForm.bank_muscat_charge_balance_payment);
   const freight = toNumber(nextForm.freight_charge);
   const customs = toNumber(nextForm.customs_duty_omr);
   const boe = toNumber(nextForm.oman_customs_boe_charge_omr);
@@ -1196,10 +1202,10 @@ function LCAAddPage() {
                     <input
                       type="number"
                       step="0.001"
-                      className={`form-control${isOmrCurrency ? " lca-input--readonly" : ""}`}
-                      value={form["bank_muscat_charge_advance_payment"]}
-                      disabled={isOmrCurrency}
-                      readOnly={isOmrCurrency}
+                      className={`form-control${advExchangeDisabled ? " lca-input--readonly" : ""}`}
+                      value={advExchangeDisabled ? "0" : form["bank_muscat_charge_advance_payment"]}
+                      disabled={advExchangeDisabled}
+                      readOnly={advExchangeDisabled}
                       onChange={(e) => handleChange("bank_muscat_charge_advance_payment", e.target.value)}
                     />
                   </div>
@@ -1212,10 +1218,10 @@ function LCAAddPage() {
                     <input
                       type="number"
                       step="0.001"
-                      className={`form-control${isOmrCurrency ? " lca-input--readonly" : ""}`}
-                      value={form["bank_muscat_charge_balance_payment"]}
-                      disabled={isOmrCurrency}
-                      readOnly={isOmrCurrency}
+                      className={`form-control${balExchangeDisabled ? " lca-input--readonly" : ""}`}
+                      value={balExchangeDisabled ? "0" : form["bank_muscat_charge_balance_payment"]}
+                      disabled={balExchangeDisabled}
+                      readOnly={balExchangeDisabled}
                       onChange={(e) => handleChange("bank_muscat_charge_balance_payment", e.target.value)}
                     />
                   </div>
@@ -1428,8 +1434,9 @@ function LCAAddPage() {
       >
         <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
           <p style={{ margin: 0, fontSize: "0.9rem", color: "#334155", lineHeight: 1.5 }}>
-            Saving this LCA will recalculate and update the following downstream <strong>LCE</strong>,{" "}
-            <strong>Item Master LCE Cost</strong>, and <strong>Work In Progress (WIP)</strong> project records:
+            The new unit LCA cost in OMR is higher than the existing unit max LCE cost in OMR. Saving this LCA will revise the{" "}
+            <strong>LCE cost</strong> and impact downstream activities up to{" "}
+            <strong>Open / Work In Progress (WIP) Project Quotations</strong>:
           </p>
           <ul
             style={{
@@ -1445,6 +1452,12 @@ function LCAAddPage() {
             {(downstreamConfirmModal.updates || []).map((u, idx) => (
               <li key={`${u.item_code}-${u.lce_id}-${idx}`} style={{ marginBottom: "0.45rem" }}>
                 <strong>{u.item_code}</strong> ({u.item_name}) in <strong>{u.lce_code}</strong>:
+                {u.unit_lca_cost_omr ? (
+                  <div>
+                    Unit LCA Cost (OMR): <strong>{u.unit_lca_cost_omr}</strong> vs Existing Max LCE Cost (OMR):{" "}
+                    <strong>{u.existing_max_lce_cost}</strong>
+                  </div>
+                ) : null}
                 <div>
                   Actual Cost: {u.old_actual_cost} &rarr; <strong>{u.new_actual_cost}</strong> | LCE Cost:{" "}
                   {u.old_lce_cost} &rarr; <strong>{u.new_lce_cost}</strong>

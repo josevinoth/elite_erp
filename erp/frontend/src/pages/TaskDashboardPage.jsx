@@ -17,6 +17,7 @@ import {
   YAxis,
 } from "recharts";
 import AlertMessage from "../components/AlertMessage";
+import DateInput from "../components/DateInput";
 import PageLoader from "../components/PageLoader";
 import { getTaskDashboard } from "../services/crudApi";
 import { getSessionUser } from "../services/sessionUser";
@@ -358,9 +359,9 @@ function TaskDashboardPage() {
             <div className="task-dash-inputs">
               <div className="task-dash-field">
                 <label htmlFor="dash-filter-date-from">From Date</label>
-                <input
+                <DateInput
                   id="dash-filter-date-from"
-                  type="date"
+                  className=""
                   value={dateFrom}
                   onChange={(e) => {
                     setDateFrom(e.target.value);
@@ -371,9 +372,9 @@ function TaskDashboardPage() {
 
               <div className="task-dash-field">
                 <label htmlFor="dash-filter-date-to">To Date</label>
-                <input
+                <DateInput
                   id="dash-filter-date-to"
-                  type="date"
+                  className=""
                   value={dateTo}
                   onChange={(e) => {
                     setDateTo(e.target.value);

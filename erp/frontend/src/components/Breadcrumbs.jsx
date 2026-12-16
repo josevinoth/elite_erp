@@ -115,6 +115,7 @@ const ROUTE_BREADCRUMB_RULES = [
   { pattern: "/customers", crumbs: () => [{ label: "Customer Master" }] },
 
   // Stocks
+  { pattern: "/item-categories", crumbs: () => [{ label: "Item Category" }] },
   { pattern: "/stock-items", crumbs: () => [{ label: "Stocks" }, { label: "Item Master" }] },
   { pattern: "/stocks", crumbs: () => [{ label: "Stocks" }, { label: "Stocks List" }] },
   { pattern: "/stock-maintenance", crumbs: () => [{ label: "Stocks" }, { label: "Stock Maintenance" }] },

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import Select from "react-select";
 import { listProjects } from "../services/crudApi";
+import { formatDateTimeDMY } from "../utils/dateUtils";
 import {
   checkCutOptimiserIdExists,
   checkProjectRevisionExists,
@@ -862,7 +863,7 @@ function CutOptimiserPage() {
         projectLabel: selectedProject?.label || "N/A",
         dimUnit: form.dimUnit,
         kerfDisplay: `${form.kerf || "0"} ${form.kerfUnit}`,
-        generatedAt: new Date().toLocaleString(),
+        generatedAt: formatDateTimeDMY(new Date()),
         result,
       });
     } catch (err) {

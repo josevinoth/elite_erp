@@ -9,6 +9,7 @@ import {
 } from "react-icons/bs";
 import { Card, CardHeader, CardBody } from "./Card";
 import ConfirmPopupModal from "./ConfirmPopupModal";
+import DateInput from "./DateInput";
 import HistoryModal from "./HistoryModal";
 import StockPurchaseItemModal from "../pages/StockPurchaseItemModal";
 import {
@@ -638,10 +639,6 @@ const SupplierPurchaseSection = forwardRef(function SupplierPurchaseSection({
       setPurchaseStatus("Invoice date is required.");
       return;
     }
-    if (!statusId) {
-      setPurchaseStatus("Status is required.");
-      return;
-    }
 
     setSavingPurchaseDetails(true);
     try {
@@ -694,11 +691,6 @@ const SupplierPurchaseSection = forwardRef(function SupplierPurchaseSection({
     }
     if (!String(vendorFormValues.invoice_date || "").trim()) {
       const msg = "Invoice Date is mandatory.";
-      setPurchaseStatus(msg);
-      return { ok: false, message: msg };
-    }
-    if (!statusId) {
-      const msg = "Status is mandatory.";
       setPurchaseStatus(msg);
       return { ok: false, message: msg };
     }
@@ -1195,34 +1187,13 @@ const SupplierPurchaseSection = forwardRef(function SupplierPurchaseSection({
             <label className="modal-form__label" htmlFor="lca-sp-invoice-date">
               Invoice Date <span style={{ color: "#ef4444" }}>*</span>
             </label>
-            <input
+            <DateInput
               id="lca-sp-invoice-date"
               name="invoice_date"
-              type="date"
               className="auth-input"
               value={vendorFormValues.invoice_date}
               onChange={handleVendorChange}
             />
-          </div>
-
-          <div className="modal-form__row">
-            <label className="modal-form__label" htmlFor="lca-sp-status">
-              <span>Status <span style={{ color: "#ef4444" }}>*</span></span>
-            </label>
-            <select
-              id="lca-sp-status"
-              className="auth-input"
-              value={statusId}
-              onChange={(e) => setStatusId(e.target.value)}
-              required
-            >
-              <option value="">Select status</option>
-              {statusOptions.map((opt) => (
-                <option key={opt.id} value={opt.id}>
-                  {opt.name}
-                </option>
-              ))}
-            </select>
           </div>
 
           <div className="modal-form__row">

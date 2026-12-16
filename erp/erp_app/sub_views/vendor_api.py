@@ -19,7 +19,7 @@ def _get_vendor_downstream_links(vendor):
                 "type": "Stock Purchase",
                 "reference": p.purchase_id or f"SP-{p.id}",
                 "invoice_number": p.invoice_number or "-",
-                "date": str(p.invoice_date or (p.created_at.strftime("%Y-%m-%d") if p.created_at else "-")),
+                "date": str(p.invoice_date or (p.created_at.strftime("%d-%m-%Y") if p.created_at else "-")),
                 "total_value": str(p.total_value or 0),
                 "details": f"Invoice: {p.invoice_number or '-'} | Total: ₹{p.total_value or 0}",
             })
@@ -33,7 +33,7 @@ def _get_vendor_downstream_links(vendor):
                 "type": "Placed Stock Order",
                 "reference": o.order_code or f"PSO-{o.id}",
                 "invoice_number": "-",
-                "date": str(o.created_at.strftime("%Y-%m-%d") if o.created_at else "-"),
+                "date": str(o.created_at.strftime("%d-%m-%Y") if o.created_at else "-"),
                 "total_value": "-",
                 "details": f"Costing: {costing_no or '-'} | Items: {item_count}",
             })

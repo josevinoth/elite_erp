@@ -290,13 +290,13 @@ def items_to_order_api_view(request):
             req_by_str = ", ".join(req_by_list) if req_by_list else "—"
 
             req_dates = info.get("requested_dates", [])
-            req_date_str = max(req_dates).strftime("%Y-%m-%d %H:%M") if req_dates else "—"
+            req_date_str = max(req_dates).strftime("%d-%m-%Y %H:%M") if req_dates else "—"
 
             upd_by_list = sorted(info.get("updated_bys", []))
             upd_by_str = ", ".join(upd_by_list) if upd_by_list else (req_by_str if req_by_str != "—" else "—")
 
             upd_dates = info.get("updated_dates", [])
-            upd_date_str = max(upd_dates).strftime("%Y-%m-%d %H:%M") if upd_dates else (req_date_str if req_date_str != "—" else "—")
+            upd_date_str = max(upd_dates).strftime("%d-%m-%Y %H:%M") if upd_dates else (req_date_str if req_date_str != "—" else "—")
 
             results.append({
                 "id": f"item-{code}",
