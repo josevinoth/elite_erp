@@ -3,6 +3,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import PageLoader from "../components/PageLoader";
 import ConfirmPopupModal from "../components/ConfirmPopupModal";
 import DateInput from "../components/DateInput";
+import { formatDateTimeDMY } from "../utils/dateUtils";
 import {
   BsBoxes,
   BsCashCoin,
@@ -988,7 +989,7 @@ function ProjectsAddPage() {
                         <td style={{ textAlign: "right" }}>{row.planned_order_value || "0.00"}</td>
                         <td style={{ textAlign: "center" }}>{renderStatusBadge(row.quotation_status_name || row.quotation_status || row.status)}</td>
                         <td style={{ textAlign: "center" }}>{normalizeUpdatedBy(row.updated_by)}</td>
-                        <td style={{ textAlign: "center" }}>{row.updated_on || "—"}</td>
+                        <td style={{ textAlign: "center" }}>{formatDateTimeDMY(row.updated_at || row.updated_on) || "—"}</td>
                       </tr>
                     ))}
                     {!quotations.length ? (
@@ -1065,7 +1066,7 @@ function ProjectsAddPage() {
                         <td style={{ textAlign: "right", fontWeight: 600 }}>{row.total_cost_to_elite || "0.00"}</td>
                         <td style={{ textAlign: "center" }}>{renderStatusBadge(row.status_name || row.status)}</td>
                         <td style={{ textAlign: "center" }}>{normalizeUpdatedBy(row.updated_by)}</td>
-                        <td style={{ textAlign: "center" }}>{row.updated_on || "—"}</td>
+                        <td style={{ textAlign: "center" }}>{formatDateTimeDMY(row.updated_at || row.updated_on) || "—"}</td>
                       </tr>
                     ))}
                     {!costings.length ? (

@@ -1839,7 +1839,7 @@ function ProjectQuotationPage({ projectId = null, embedded = false, onSummarySta
                     <td className="pq-text-right">{row.total_quotation_cost}</td>
                     <td>{getQuotationStatus(row)}</td>
                     <td>{row.updated_by || "—"}</td>
-                    <td>{formatDateTimeDMY(row.updated_on || row.updated_at) || "—"}</td>
+                    <td>{formatDateTimeDMY(row.updated_at || row.updated_on) || "—"}</td>
                     <td className="pq-text-center" onClick={(e) => e.stopPropagation()}>
                       <div className="pq-inline-actions">
                         <button

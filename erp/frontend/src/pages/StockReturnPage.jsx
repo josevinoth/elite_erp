@@ -344,7 +344,7 @@ function StockReturnPage() {
                       <td className="stock-retrieval-table__right">{row.return_qty || "0"}</td>
                       <td>{row.return_allocation}</td>
                       <td>{row?.updated_by || "—"}</td>
-                      <td>{formatDateTimeDMY(row?.updated_on || row?.updated_at) || "—"}</td>
+                      <td>{formatDateTimeDMY(row?.updated_at || row?.updated_on) || "—"}</td>
                       <td>{row?.retrieval_status?.status_name || "Item Return"}</td>
                       <td>
                         <div className="stock-retrieval-actions">

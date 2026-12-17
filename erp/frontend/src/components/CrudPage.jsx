@@ -119,14 +119,14 @@ function normalizeUpdatedBy(row) {
 
 function normalizeUpdatedOn(row) {
   const raw =
-    row?.updated_on ??
-    row?.updatedOn ??
     row?.updated_at ??
     row?.updatedAt ??
     row?.modified_at ??
     row?.modifiedAt ??
     row?.last_updated ??
     row?.lastUpdated ??
+    row?.updated_on ??
+    row?.updatedOn ??
     "";
 
   return raw == null ? "" : String(raw).trim();

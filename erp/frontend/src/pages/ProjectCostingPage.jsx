@@ -379,7 +379,7 @@ function ProjectCostingPage({ projectId = null, projectCode = "", embedded = fal
       activeFilters.every(([key, filterValue]) => {
         let val = row?.[key];
         if (key === "updated_on") {
-          val = formatDateTimeDMY(row?.updated_on || row?.updated_at);
+          val = formatDateTimeDMY(row?.updated_at || row?.updated_on);
         } else if (key === "status_name") {
           val = row?.status_name || row?.status || "";
         }
@@ -1711,7 +1711,7 @@ function ProjectCostingPage({ projectId = null, projectCode = "", embedded = fal
                 </tr>
               ) : filteredCostings.map((row) => {
                 const statusName = row.status_name || row.status || "—";
-                const updatedOn = formatDateTimeDMY(row.updated_on || row.updated_at) || "—";
+                const updatedOn = formatDateTimeDMY(row.updated_at || row.updated_on) || "—";
                 const updatedBy = row.updated_by || "—";
                 return (
                   <tr

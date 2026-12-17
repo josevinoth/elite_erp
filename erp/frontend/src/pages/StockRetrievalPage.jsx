@@ -151,7 +151,7 @@ function StockRetrievalPage() {
     { key: "requested_by_name", label: "Requested By" },
     { key: "requested_on", label: "Requested On" },
     { key: "updated_by", label: "Updated By", exportValue: (row) => row?.updated_by || row?.requested_by_name || "—" },
-    { key: "updated_on", label: "Updated On", exportValue: (row) => formatDateTimeDMY(row?.updated_on || row?.updated_at || row?.requested_on) || "—" },
+    { key: "updated_on", label: "Updated On", exportValue: (row) => formatDateTimeDMY(row?.updated_at || row?.updated_on || row?.requested_on) || "—" },
     { key: "grn_retrieval_status_name", label: "Retrieval Status", exportValue: (row) => normalizeRejectedOption(row?.grn_retrieval_status_name || row?.retrieval_status?.status_name || STATUS_ITEM_REQUESTED) },
     { key: "rejection_comment", label: "Rejection Comments" },
   ];
@@ -413,7 +413,7 @@ function StockRetrievalPage() {
                       <td>{row?.requested_by_name || "-"}</td>
                       <td>{row?.requested_on ? formatDateTimeDMY(row.requested_on) : "-"}</td>
                       <td>{row?.updated_by || row?.requested_by_name || "—"}</td>
-                      <td>{formatDateTimeDMY(row?.updated_on || row?.updated_at || row?.requested_on) || "—"}</td>
+                      <td>{formatDateTimeDMY(row?.updated_at || row?.updated_on || row?.requested_on) || "—"}</td>
                       <td className="stock-retrieval-table__center">
                         <span className={`stock-retrieval-badge ${getRetrievalBadgeClass(row?.grn_retrieval_status_name || row?.retrieval_status?.status_name)}`}>
                           {normalizeRejectedOption(row?.grn_retrieval_status_name || row?.retrieval_status?.status_name)}
