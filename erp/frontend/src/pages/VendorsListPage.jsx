@@ -156,7 +156,7 @@ function VendorsListPage() {
           v.email_id,
           v.address,
           v.updated_by,
-          formatDateTimeDMY(v.updated_on || v.updated_at),
+          formatDateTimeDMY(v.updated_at || v.updated_on),
         ].some((val) => String(val || "").toLowerCase().includes(q))
       );
     }
@@ -167,7 +167,7 @@ function VendorsListPage() {
         activeFilters.every(([key, filterVal]) => {
           const valToSearch =
             key === "updated_on"
-              ? formatDateTimeDMY(v.updated_on || v.updated_at)
+              ? formatDateTimeDMY(v.updated_at || v.updated_on)
               : v[key];
           return String(valToSearch ?? "").toLowerCase().includes(String(filterVal).trim().toLowerCase());
         })
@@ -323,7 +323,7 @@ function VendorsListPage() {
                     <td>{vendor.email_id || "-"}</td>
                     <td className="vendor-table__address">{vendor.address || "-"}</td>
                     <td>{normalizeUpdatedBy(vendor.updated_by) || "—"}</td>
-                    <td>{formatDateTimeDMY(vendor.updated_on || vendor.updated_at) || "—"}</td>
+                    <td>{formatDateTimeDMY(vendor.updated_at || vendor.updated_on) || "—"}</td>
                     <td onClick={(e) => e.stopPropagation()}>
                       <div className="vendor-table__actions">
                         <button

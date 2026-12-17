@@ -10,6 +10,7 @@ import {
   BsCheckCircleFill,
 } from "react-icons/bs";
 import { listItemsToOrder } from "../services/crudApi";
+import { formatDateTimeDMY } from "../utils/dateUtils";
 import { Card, CardHeader, CardBody } from "../components/Card";
 import PlaceOrderModal from "../components/PlaceOrderModal";
 import TotalReqdProjectsModal from "../components/TotalReqdProjectsModal";
@@ -316,9 +317,9 @@ function ItemsToOrderListPage() {
                         </span>
                       </td>
                       <td>{row.requested_by || "—"}</td>
-                      <td>{row.requested_date || "—"}</td>
+                      <td>{formatDateTimeDMY(row.requested_at || row.requested_date) || "—"}</td>
                       <td>{row.updated_by || "—"}</td>
-                      <td>{row.updated_on || "—"}</td>
+                      <td>{formatDateTimeDMY(row.updated_at || row.updated_on) || "—"}</td>
                     </tr>
                   ))}
                 </tbody>

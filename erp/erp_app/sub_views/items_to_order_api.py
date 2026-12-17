@@ -290,12 +290,14 @@ def items_to_order_api_view(request):
             req_by_str = ", ".join(req_by_list) if req_by_list else "—"
 
             req_dates = info.get("requested_dates", [])
+            req_date_iso = max(req_dates).isoformat() if req_dates else ""
             req_date_str = max(req_dates).strftime("%d-%m-%Y %H:%M") if req_dates else "—"
 
             upd_by_list = sorted(info.get("updated_bys", []))
             upd_by_str = ", ".join(upd_by_list) if upd_by_list else (req_by_str if req_by_str != "—" else "—")
 
             upd_dates = info.get("updated_dates", [])
+            upd_date_iso = max(upd_dates).isoformat() if upd_dates else req_date_iso
             upd_date_str = max(upd_dates).strftime("%d-%m-%Y %H:%M") if upd_dates else (req_date_str if req_date_str != "—" else "—")
 
             results.append({
@@ -315,8 +317,10 @@ def items_to_order_api_view(request):
                 "customer_name": customer_name_str,
                 "combined_project": combined_project_str,
                 "requested_by": req_by_str,
+                "requested_at": req_date_iso,
                 "requested_date": req_date_str,
                 "updated_by": upd_by_str,
+                "updated_at": upd_date_iso,
                 "updated_on": upd_date_str,
                 "requested_qty": f"{req_qty:.2f}",
                 "purchase_qty": f"{alloc_phys:.2f}",

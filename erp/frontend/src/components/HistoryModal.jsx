@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import ConfirmPopupModal from "./ConfirmPopupModal";
 import { getAuditHistory } from "../services/crudApi";
+import { formatDateTimeDMY } from "../utils/dateUtils";
 
 export function inferHistoryModelName(title = "") {
   const t = String(title || "").trim().toLowerCase();
@@ -90,7 +91,7 @@ function HistoryModal({ open, modelName, objectId, recordLabel = "", onClose }) 
                     <td style={{ fontWeight: 600 }}>{r.field_name}</td>
                     <td style={{ color: "#991b1b", whiteSpace: "normal", maxWidth: "200px", wordBreak: "break-word" }}>{r.old_value}</td>
                     <td style={{ color: "#166534", whiteSpace: "normal", maxWidth: "200px", wordBreak: "break-word" }}>{r.new_value}</td>
-                    <td style={{ whiteSpace: "nowrap" }}>{r.updated_on || "—"}</td>
+                    <td style={{ whiteSpace: "nowrap" }}>{formatDateTimeDMY(r.updated_at || r.updated_on) || "—"}</td>
                     <td>{r.updated_by || "—"}</td>
                   </tr>
                 ))}

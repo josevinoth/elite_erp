@@ -424,7 +424,7 @@ function StockManufacturePage() {
     return listRows.filter((row) =>
       activeFilters.every(([key, filterVal]) => {
         const val = key === "updated_on"
-          ? formatDateTimeDMY(row.updated_on || row.updated_at)
+          ? formatDateTimeDMY(row.updated_at || row.updated_on)
           : row[key];
         return String(val ?? "").toLowerCase().includes(String(filterVal).trim().toLowerCase());
       })
@@ -552,7 +552,7 @@ function StockManufacturePage() {
                     <td style={{ width: "110px", textAlign: "right" }}>{row.height}</td>
                     <td style={{ width: "100px", textAlign: "right" }}>{row.volume}</td>
                     <td style={{ width: "120px" }}>{row.updated_by || "—"}</td>
-                    <td style={{ width: "150px" }}>{formatDateTimeDMY(row.updated_on || row.updated_at) || "—"}</td>
+                    <td style={{ width: "150px" }}>{formatDateTimeDMY(row.updated_at || row.updated_on) || "—"}</td>
                     <td style={{ width: "110px", verticalAlign: "middle", textAlign: "center" }}>
                       <div style={{ display: "flex", gap: "0.3rem", justifyContent: "center" }}>
                         <button type="button" className="users-action users-action--edit"

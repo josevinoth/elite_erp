@@ -64,7 +64,7 @@ function StocksListPage() {
           total_price: hasLca && item.lca_total_price_omr ? item.lca_total_price_omr : (item.total_price || "0"),
           lce_cost: item.lce_cost || "0",
           updated_at: purchase.updated_at || "",
-          updated_on: purchase.updated_on || purchase.updated_at || "",
+          updated_on: purchase.updated_at || purchase.updated_on || "",
           updated_by: purchase.updated_by || "",
         });
       });

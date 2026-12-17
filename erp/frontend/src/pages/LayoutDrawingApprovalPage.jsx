@@ -49,7 +49,7 @@ function LayoutDrawingApprovalPage() {
       const proj = `${row.project_code || ""} ${row.project_name ? `- ${row.project_name}` : ""}`.trim();
       const status = `${row.approver_name || "Unassigned"} (${row.approver_status || "-"})`;
       const updatedBy = row.updated_by || row.approver_name || "";
-      const updatedOn = formatDateTimeDMY(row.updated_on || row.updated_at);
+      const updatedOn = formatDateTimeDMY(row.updated_at || row.updated_on);
       const map = {
         project: proj,
         drawing_name: row.drawing_name || "",
@@ -103,7 +103,7 @@ function LayoutDrawingApprovalPage() {
                   <td>{row.drawing_name || "-"}</td>
                   <td>{`${row.approver_name || "Unassigned"} (${row.approver_status || "-"})`}</td>
                   <td>{row.updated_by || row.approver_name || "—"}</td>
-                  <td>{formatDateTimeDMY(row.updated_on || row.updated_at) || "—"}</td>
+                  <td>{formatDateTimeDMY(row.updated_at || row.updated_on) || "—"}</td>
                   <td>
                     <button
                       type="button"
