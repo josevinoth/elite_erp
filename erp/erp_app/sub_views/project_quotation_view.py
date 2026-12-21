@@ -110,7 +110,7 @@ class ProjectQuotationSummaryView:
             "total_quotation_cost": str(summary.total_cost_to_elite or 0),
             "project_code": getattr(summary.project, "project_id", ""),
             "updated_by": updated_by_name or "—",
-            "updated_on": summary.updated_at.strftime("%Y-%m-%d %H:%M:%S") if getattr(summary, "updated_at", None) else None,
+            "updated_on": summary.updated_at.strftime("%d-%m-%Y %H:%M") if getattr(summary, "updated_at", None) else None,
             "validation_status": validation["status"],
             "validation_message": validation["message"],
         }

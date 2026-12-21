@@ -42,11 +42,6 @@ export const homeNavItems = [
         icon: "quotation",
       },
       {
-        label: "Stock Planning",
-        to: "/stock-planning",
-        icon: "stockPlanning",
-      },
-      {
         label: "Project Templates",
         to: "/project-templates",
         icon: "projectTemplates",
@@ -68,17 +63,21 @@ export const homeNavItems = [
       },
     ],
   },
-  { label: "Landing Cost Estimate (LCE)", to: "/projects/costing", icon: "lce", superAdminOnly: true },
-  { label: "Landing Cost Actuals (LCA)", to: "/projects/lca", icon: "lca", superAdminOnly: true },
-  { label: "Suppliers", to: "/vendors", icon: "vendors" },
-  { label: "Customer Master", to: "/customers", icon: "customerMaster" },
-  { label: "Orders", to: "/orders", icon: "orders" },
+  { label: "LCE", to: "/projects/costing", icon: "lce", superAdminOnly: true },
+  { label: "LCA", to: "/projects/lca", icon: "lca", lcaOnly: true },
+  { label: "Supplier", to: "/vendors", icon: "vendors" },
+  { label: "Customer", to: "/customers", icon: "customerMaster" },
   {
-    label: "Stocks",
+    label: "Stock",
     to: "/stocks",
     icon: "stocks",
     disableParentNavigation: true,
     children: [
+      {
+        label: "Item Category",
+        to: "/item-categories",
+        icon: "itemCategory",
+      },
       {
         label: "Item Master",
         to: "/stock-items",
@@ -123,7 +122,19 @@ export const homeNavItems = [
     icon: "cdcExpense",
     cdcOnly: true,
   },
-  { label: "Task", to: "/task", icon: "task" },
+  {
+    label: "Task",
+    to: "/task",
+    icon: "task",
+    navigateAndExpand: true,
+    children: [
+      {
+        label: "Task List",
+        to: "/task/list",
+        icon: "task",
+      },
+    ],
+  },
   { label: "Timesheet", to: "/timesheet", icon: "timesheet" },
   { label: "CutSheet Optimiser", to: "/cut-sheet-optimiser", icon: "cutSheet" },
 ];

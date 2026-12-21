@@ -89,7 +89,7 @@ class ProjectCostingItemSerializer(serializers.ModelSerializer):
     )
     requested_by_name = serializers.SerializerMethodField(read_only=True)
     costing_ref = SafeSourceCharField(source="costing_id.costing_id", read_only=True)
-    quotation_number = SafeSourceCharField(source="costing_id.quotation_number.quotation_number", read_only=True)
+    quotation_number = serializers.SerializerMethodField(read_only=True)
     project_code = SafeSourceCharField(source="costing_id.project.project_id", read_only=True)
     project_name = SafeSourceCharField(source="costing_id.project_name", read_only=True)
     project_owner_id = serializers.SerializerMethodField(read_only=True)
@@ -216,6 +216,25 @@ class ProjectCostingItemSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
         ]
+
+    def get_quotation_number(self, obj):
+        costing = getattr(obj, "costing_id", None)
+        if not costing:
+            return ""
+        q = getattr(costing, "quotation_number", None)
+        if q and getattr(q, "quotation_number", None):
+            return q.quotation_number
+        project_id = getattr(costing, "project_id", None)
+        if not project_id:
+            return ""
+        from .sub_models.project_quotation_summary_mod import ProjectQuotationSummaryInfo
+        latest_q = (
+            ProjectQuotationSummaryInfo.objects.filter(project_id=project_id)
+            .order_by("-revision_number", "-id")
+            .values_list("quotation_number", flat=True)
+            .first()
+        )
+        return latest_q or ""
 
     def get_purchase_item(self, obj):
         purchase_item = getattr(obj, "purchase_item", None)

@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import PageLoader from "../components/PageLoader";
+import ConfirmPopupModal from "../components/ConfirmPopupModal";
+import DateInput from "../components/DateInput";
+import { formatDateTimeDMY } from "../utils/dateUtils";
 import {
   BsBoxes,
   BsCashCoin,
@@ -115,6 +118,8 @@ function ProjectsAddPage() {
   const [loading, setLoading] = useState(isEditMode);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [savingProject, setSavingProject] = useState(false);
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const [backConfirmOpen, setBackConfirmOpen] = useState(false);
   const [projectError, setProjectError] = useState("");
   const [projectStatus, setProjectStatus] = useState("");
   const [existingProjects, setExistingProjects] = useState([]);
@@ -409,8 +414,7 @@ function ProjectsAddPage() {
     }
   };
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
+  const saveProjectRecord = async ({ navigateOnCreate = true } = {}) => {
     setSavingProject(true);
     setProjectError("");
     setProjectStatus("");
@@ -421,19 +425,19 @@ function ProjectsAddPage() {
     if (!trimmedId) {
       setProjectError("Project ID is required.");
       setSavingProject(false);
-      return;
+      return false;
     }
 
     if (!trimmedName) {
       setProjectError("Project Name is required.");
       setSavingProject(false);
-      return;
+      return false;
     }
 
     if (!String(formValues.customer || "").trim()) {
       setProjectError("Customer is required.");
       setSavingProject(false);
-      return;
+      return false;
     }
 
     const currentId = isEditMode ? String(projectId) : null;
@@ -443,7 +447,7 @@ function ProjectsAddPage() {
     if (dupId) {
       setProjectError(`Project ID '${trimmedId}' already exists. Duplicate project ID is not allowed.`);
       setSavingProject(false);
-      return;
+      return false;
     }
 
     const payload = Object.fromEntries(
@@ -452,20 +456,40 @@ function ProjectsAddPage() {
     try {
       if (isEditMode) {
         await updateProject(projectId, payload);
+        setHasUnsavedChanges(false);
         setProjectStatus("Project updated successfully.");
         listProjects().then((d) => setExistingProjects(d?.projects || [])).catch(() => {});
+        return true;
       } else {
         const data = await createProject(payload);
         const saved = data?.project;
-        if (saved?.id) { navigate(`/projects/record/${saved.id}`, { replace: true }); return; }
+        setHasUnsavedChanges(false);
+        if (navigateOnCreate && saved?.id) { navigate(`/projects/record/${saved.id}`, { replace: true }); return true; }
         setProjectStatus("Project created successfully.");
-        navigate("/projects", { replace: true });
+        if (navigateOnCreate) {
+          navigate("/projects", { replace: true });
+        }
+        return true;
       }
     } catch (err) {
       setProjectError(err.message || "Save failed.");
+      return false;
     } finally {
       setSavingProject(false);
     }
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    await saveProjectRecord({ navigateOnCreate: true });
+  };
+
+  const handleBackToList = () => {
+    if (!hasUnsavedChanges) {
+      navigate("/projects");
+      return;
+    }
+    setBackConfirmOpen(true);
   };
 
   // Add quotation handler
@@ -536,7 +560,7 @@ function ProjectsAddPage() {
   }, [loadCostings]);
 
   return (
-    <section className="module-page">
+    <section className="module-page" onChangeCapture={() => setHasUnsavedChanges(true)}>
       <div className="crud-page__header pq-header">
         <h1 className="module-page__title module-page__title--projects pq-title">
           {isEditMode ? "Project Edit" : "Project Add"}
@@ -557,7 +581,7 @@ function ProjectsAddPage() {
           <button
             type="button"
             className="crud-add-btn"
-            onClick={() => navigate("/projects")}
+            onClick={handleBackToList}
             disabled={savingProject}
           >
             Back to List
@@ -632,14 +656,14 @@ function ProjectsAddPage() {
               <div className="lca-field-pair">
                 <label className="lca-label" htmlFor="proposal-date">Date of Proposal *</label>
                 <div className="lca-input">
-                  <input id="proposal-date" name="proposal_date" type="date" className="auth-input" value={formValues.proposal_date} onChange={handleChange} required />
+                  <DateInput id="proposal-date" name="proposal_date" className="auth-input" value={formValues.proposal_date} onChange={handleChange} required />
                 </div>
               </div>
 
               <div className="lca-field-pair">
                 <label className="lca-label" htmlFor="need-date">Expected Customer Need Date *</label>
                 <div className="lca-input">
-                  <input id="need-date" name="expected_customer_need_date" type="date" className="auth-input" value={formValues.expected_customer_need_date} onChange={handleChange} required />
+                  <DateInput id="need-date" name="expected_customer_need_date" className="auth-input" value={formValues.expected_customer_need_date} onChange={handleChange} required />
                 </div>
               </div>
 
@@ -647,14 +671,14 @@ function ProjectsAddPage() {
               <div className="lca-field-pair">
                 <label className="lca-label" htmlFor="material-required-date">Material Required Date</label>
                 <div className="lca-input">
-                  <input id="material-required-date" name="material_required_date" type="date" className="auth-input" value={formValues.material_required_date} onChange={handleChange} />
+                  <DateInput id="material-required-date" name="material_required_date" className="auth-input" value={formValues.material_required_date} onChange={handleChange} />
                 </div>
               </div>
 
               <div className="lca-field-pair">
                 <label className="lca-label" htmlFor="project-completion-date">Project Completion Date</label>
                 <div className="lca-input">
-                  <input id="project-completion-date" name="project_completion_date" type="date" className="auth-input" value={formValues.project_completion_date} onChange={handleChange} />
+                  <DateInput id="project-completion-date" name="project_completion_date" className="auth-input" value={formValues.project_completion_date} onChange={handleChange} />
                 </div>
               </div>
 
@@ -737,14 +761,14 @@ function ProjectsAddPage() {
               <div className="lca-field-pair">
                 <label className="lca-label" htmlFor="prod-dwg-release-date">Production Drawing Release Date</label>
                 <div className="lca-input">
-                  <input id="prod-dwg-release-date" name="prod_dwg_release_date" type="date" className="auth-input" value={formValues.prod_dwg_release_date} onChange={handleChange} />
+                  <DateInput id="prod-dwg-release-date" name="prod_dwg_release_date" className="auth-input" value={formValues.prod_dwg_release_date} onChange={handleChange} />
                 </div>
               </div>
 
               <div className="lca-field-pair">
                 <label className="lca-label" htmlFor="prod-dwg-release-date-sf">Production Drawing Release Date To Shop Floor</label>
                 <div className="lca-input">
-                  <input id="prod-dwg-release-date-sf" name="prod_dwg_release_date_sf" type="date" className="auth-input" value={formValues.prod_dwg_release_date_sf} onChange={handleChange} />
+                  <DateInput id="prod-dwg-release-date-sf" name="prod_dwg_release_date_sf" className="auth-input" value={formValues.prod_dwg_release_date_sf} onChange={handleChange} />
                 </div>
               </div>
 
@@ -965,7 +989,7 @@ function ProjectsAddPage() {
                         <td style={{ textAlign: "right" }}>{row.planned_order_value || "0.00"}</td>
                         <td style={{ textAlign: "center" }}>{renderStatusBadge(row.quotation_status_name || row.quotation_status || row.status)}</td>
                         <td style={{ textAlign: "center" }}>{normalizeUpdatedBy(row.updated_by)}</td>
-                        <td style={{ textAlign: "center" }}>{row.updated_on || "—"}</td>
+                        <td style={{ textAlign: "center" }}>{formatDateTimeDMY(row.updated_at || row.updated_on) || "—"}</td>
                       </tr>
                     ))}
                     {!quotations.length ? (
@@ -1042,7 +1066,7 @@ function ProjectsAddPage() {
                         <td style={{ textAlign: "right", fontWeight: 600 }}>{row.total_cost_to_elite || "0.00"}</td>
                         <td style={{ textAlign: "center" }}>{renderStatusBadge(row.status_name || row.status)}</td>
                         <td style={{ textAlign: "center" }}>{normalizeUpdatedBy(row.updated_by)}</td>
-                        <td style={{ textAlign: "center" }}>{row.updated_on || "—"}</td>
+                        <td style={{ textAlign: "center" }}>{formatDateTimeDMY(row.updated_at || row.updated_on) || "—"}</td>
                       </tr>
                     ))}
                     {!costings.length ? (
@@ -1138,6 +1162,27 @@ function ProjectsAddPage() {
         objectId={projectId}
         recordLabel={formValues.project_id || `#${projectId}`}
         onClose={() => setHistoryOpen(false)}
+      />
+      <ConfirmPopupModal
+        open={backConfirmOpen}
+        title="Unsaved Changes"
+        type="warning"
+        message="You have unsaved changes. Do you want to save this project before going back to the list?"
+        confirmLabel={savingProject ? "Saving..." : "Yes"}
+        cancelLabel="No"
+        confirmDisabled={savingProject}
+        cancelDisabled={savingProject}
+        onConfirm={async () => {
+          const ok = await saveProjectRecord({ navigateOnCreate: false });
+          setBackConfirmOpen(false);
+          if (ok) {
+            navigate("/projects");
+          }
+        }}
+        onCancel={() => {
+          setBackConfirmOpen(false);
+          navigate("/projects");
+        }}
       />
     </section>
   );

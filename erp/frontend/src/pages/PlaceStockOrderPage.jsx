@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { formatDateTimeDMY } from "../utils/dateUtils";
 import {
   BsCartCheck,
   BsCartPlus,
@@ -461,7 +462,7 @@ export default function PlaceStockOrderPage() {
                           </span>
                         </td>
                         <td style={{ fontSize: "0.82rem", color: "#64748b" }}>
-                          {row.created_at ? new Date(row.created_at).toLocaleDateString() : "—"}
+                          {row.created_at ? formatDateTimeDMY(row.created_at) : "—"}
                         </td>
                         <td style={{ fontSize: "0.82rem", color: "#475569" }}>
                           {row.created_by || "—"}
@@ -611,7 +612,7 @@ export default function PlaceStockOrderPage() {
                     </span>
                   </div>
                   <div style={{ fontSize: "0.8rem", color: "#64748b", marginTop: "0.2rem" }}>
-                    Date: {detailOrder?.created_at ? new Date(detailOrder.created_at).toLocaleString() : "—"}
+                    Date: {detailOrder?.created_at ? formatDateTimeDMY(detailOrder.created_at) : "—"}
                     {detailOrder?.created_by ? ` • Created By: ${detailOrder.created_by}` : ""}
                   </div>
                 </div>

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import PageLoader from "../components/PageLoader";
+import { formatDateTimeDMY } from "../utils/dateUtils";
 import {
   BsArrowCounterclockwise,
   BsBoxes,
@@ -1657,7 +1658,7 @@ function ProjectQuotationPage({ projectId = null, embedded = false, onSummarySta
       </div>
 
       {roomPopup.message ? (
-        <p className={`users-status ${getPopupClassName(roomPopup.type)} pq-room-popup`}>
+        <p className={`${getStatusClassName(roomPopup.type)} pq-room-popup`}>
           {roomPopup.message}
         </p>
       ) : null}
@@ -1838,7 +1839,7 @@ function ProjectQuotationPage({ projectId = null, embedded = false, onSummarySta
                     <td className="pq-text-right">{row.total_quotation_cost}</td>
                     <td>{getQuotationStatus(row)}</td>
                     <td>{row.updated_by || "—"}</td>
-                    <td>{row.updated_on || (row.updated_at ? new Date(row.updated_at).toLocaleString() : "—")}</td>
+                    <td>{formatDateTimeDMY(row.updated_at || row.updated_on) || "—"}</td>
                     <td className="pq-text-center" onClick={(e) => e.stopPropagation()}>
                       <div className="pq-inline-actions">
                         <button
@@ -2246,7 +2247,7 @@ function ProjectQuotationPage({ projectId = null, embedded = false, onSummarySta
             />
 
             {roomPopup.message ? (
-              <p className={`users-status ${getPopupClassName(roomPopup.type)} pq-room-popup-modal`}>
+              <p className={`${getStatusClassName(roomPopup.type)} pq-room-popup-modal`}>
                 {roomPopup.message}
               </p>
             ) : null}

@@ -167,6 +167,20 @@ class LCEEstimateItem(models.Model):
     item_name = models.CharField(max_length=200, blank=True)
     min_cost = models.DecimalField(max_digits=14, decimal_places=2, default=0)
     max_cost = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    min_lca_actuals = models.ForeignKey(
+        "erp_app.LandingCostActuals",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="min_cost_lce_items",
+    )
+    max_lca_actuals = models.ForeignKey(
+        "erp_app.LandingCostActuals",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="max_cost_lce_items",
+    )
     actual_cost = models.DecimalField(max_digits=14, decimal_places=2, default=0)
     quantity = models.DecimalField(max_digits=14, decimal_places=2, default=1)
     total_cost = models.DecimalField(max_digits=14, decimal_places=2, default=0)

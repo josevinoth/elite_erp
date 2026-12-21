@@ -43,7 +43,34 @@ def _serialize_category(obj):
     return {
         "id": obj.pk,
         "name": obj.name,
+        "created_at": obj.created_at.isoformat() if getattr(obj, "created_at", None) else "",
+        "updated_at": obj.updated_at.isoformat() if getattr(obj, "updated_at", None) else "",
+        "updated_on": obj.updated_at.strftime("%d-%m-%Y %H:%M") if getattr(obj, "updated_at", None) else "",
     }
+
+
+def _get_item_category_downstream_details(cat):
+    details = []
+    for rel in ItemCategory._meta.related_objects:
+        related_model = rel.related_model
+        accessor_name = rel.get_accessor_name()
+        try:
+            cnt = getattr(cat, accessor_name).count()
+        except Exception:
+            cnt = 0
+        if cnt > 0:
+            label = related_model._meta.verbose_name_plural or related_model.__name__
+            details.append(f"{str(label).title()}: {cnt} record(s)")
+
+    from ..sub_models.lce_estimate import LCEEstimateItem
+    from ..sub_models.place_stock_order_mod import PlaceStockOrderItem
+    lce_cnt = LCEEstimateItem.objects.filter(item_category__iexact=cat.name).count()
+    if lce_cnt > 0:
+        details.append(f"LCE Estimate Items: {lce_cnt} record(s)")
+    po_cnt = PlaceStockOrderItem.objects.filter(item_category__iexact=cat.name).count()
+    if po_cnt > 0:
+        details.append(f"Procurement Order Items: {po_cnt} record(s)")
+    return details
 
 
 def _resolve_existing_category(value):
@@ -248,6 +275,11 @@ def change_item_code_name_lce_api_view(request, pk):
     if not_allowed:
         return not_allowed
 
+    user_role = getattr(getattr(request.user, "role", None), "role_name", "") or ""
+    is_super_admin = bool(getattr(request.user, "is_superuser", False)) or user_role.strip().lower() == "super admin"
+    if not is_super_admin:
+        return JsonResponse({"message": "Only Super Admins can edit LCE Cost."}, status=403)
+
     obj = LabFurnitureItem.objects.select_related("item_category", "uom", "item_type", "updated_by").filter(pk=pk).first()
     if not obj:
         return JsonResponse({"message": "Item master record not found."}, status=404)
@@ -363,14 +395,16 @@ def change_item_code_name_lce_api_view(request, pk):
             for q_sum in ProjectQuotationSummaryInfo.objects.filter(pk__in=affected_quotation_ids):
                 q_sum.save()
 
+    from .lce_estimate_api import format_lce_number
+
     lce_opts = [
         {
             "lce_id": li.lce_estimate_id,
-            "lce_number": f"LCE_{li.lce_estimate_id:03d}",
+            "lce_number": format_lce_number(li.lce_estimate),
             "lce_cost": f"{Decimal(str(li.lce_cost or 0)).quantize(Decimal('0.001')):.3f}",
-            "label": f"LCE_{li.lce_estimate_id:03d} — {Decimal(str(li.lce_cost or 0)).quantize(Decimal('0.001')):.3f} OMR",
+            "label": f"{format_lce_number(li.lce_estimate)} — {Decimal(str(li.lce_cost or 0)).quantize(Decimal('0.001')):.3f} OMR",
         }
-        for li in LCEEstimateItem.objects.filter(item_code=obj).order_by("-lce_cost", "-id")
+        for li in LCEEstimateItem.objects.select_related("lce_estimate").filter(item_code=obj).order_by("-lce_cost", "-id")
     ]
     return JsonResponse({
         "success": True,
@@ -539,6 +573,21 @@ def create_lab_furniture_item_category_api_view(request):
     obj, _created = ItemCategory.objects.get_or_create(name=name)
     return JsonResponse({"success": True, "item_category": _serialize_category(obj)}, status=201)
 
+@require_GET
+def check_item_category_downstream_api_view(request, pk):
+    not_allowed = _ensure_authenticated(request)
+    if not_allowed:
+        return not_allowed
+
+    cat = ItemCategory.objects.filter(pk=pk).first()
+    if not cat:
+        return JsonResponse({"message": "Category not found."}, status=404)
+
+    details = _get_item_category_downstream_details(cat)
+    return JsonResponse({"has_downstream": len(details) > 0, "details": details})
+
+
+@require_http_methods(["PATCH", "PUT", "DELETE"])
 @csrf_protect
 def update_lab_furniture_item_category_api_view(request, pk):
     not_allowed = _ensure_authenticated(request)
@@ -548,6 +597,19 @@ def update_lab_furniture_item_category_api_view(request, pk):
     cat = ItemCategory.objects.filter(pk=pk).first()
     if not cat:
         return JsonResponse({"message": "Category not found."}, status=404)
+
+    if request.method == "DELETE":
+        details = _get_item_category_downstream_details(cat)
+        if details:
+            return JsonResponse(
+                {
+                    "message": f'Category "{cat.name}" cannot be deleted because it is linked to existing records.',
+                    "details": details,
+                },
+                status=400,
+            )
+        cat.delete()
+        return JsonResponse({"success": True, "message": "Deleted."})
 
     payload = _read_json(request)
     new_name = normalize_text(payload.get("name") or payload.get("category_name", ""))
@@ -697,7 +759,7 @@ def item_ordered_pos_api_view(request, pk):
             "vendor_code": order.vendor.vendor_code if order.vendor else "",
             "order_qty": _format_qty_number(qty),
             "status": order.status or "Order Placed",
-            "created_at": order.created_at.strftime("%Y-%m-%d %H:%M") if getattr(order, "created_at", None) else "—",
+            "created_at": order.created_at.strftime("%d-%m-%Y %H:%M") if getattr(order, "created_at", None) else "—",
             "created_by": str(order.created_by or "—"),
         })
 
@@ -887,17 +949,19 @@ def list_lab_furniture_items_api_view(request):
         consumed_totals[row["item_code_id"]] += row["consumed_total"] or Decimal("0")
 
     from ..sub_models.lce_estimate import LCEEstimateItem
+    from .lce_estimate_api import format_lce_number
 
     lce_map = {}
     for li in LCEEstimateItem.objects.select_related("lce_estimate").order_by("-lce_cost", "-id"):
         if not li.item_code_id:
             continue
         cost_dec = Decimal(str(li.lce_cost or 0)).quantize(Decimal("0.001"))
+        lce_num = format_lce_number(li.lce_estimate)
         lce_map.setdefault(li.item_code_id, []).append({
             "lce_id": li.lce_estimate_id,
-            "lce_number": f"LCE_{li.lce_estimate_id:03d}",
+            "lce_number": lce_num,
             "lce_cost": f"{cost_dec:.3f}",
-            "label": f"LCE_{li.lce_estimate_id:03d} — {cost_dec:.3f} OMR",
+            "label": f"{lce_num} — {cost_dec:.3f} OMR",
         })
 
     rows = (

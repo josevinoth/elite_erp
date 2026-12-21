@@ -70,7 +70,7 @@ def _serialize_order_item(item):
         "project_name": item.project_name,
         "costing_item_id": item.costing_item_id,
         "quotation_item_id": item.quotation_item_id,
-        "created_at": item.created_at.strftime("%Y-%m-%d %H:%M") if item.created_at else "",
+        "created_at": item.created_at.strftime("%d-%m-%Y %H:%M") if item.created_at else "",
     }
 
 
@@ -206,7 +206,7 @@ def _serialize_order(order, include_items=False):
         "total_items": order.total_items or order.items.count(),
         "total_qty": str(order.total_qty),
         "status": order.status,
-        "created_at": order.created_at.strftime("%Y-%m-%d %H:%M") if order.created_at else "",
+        "created_at": order.created_at.strftime("%d-%m-%Y %H:%M") if order.created_at else "",
         "created_by": _format_user_name(order.created_by),
     }
     if include_items:

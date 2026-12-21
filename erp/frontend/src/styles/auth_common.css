@@ -1294,6 +1294,7 @@ select.auth-input option {
 /* Sidenav full text view without truncations */
 .home-sidenav__label {
   white-space: nowrap;
+  text-transform: uppercase;
   opacity: 0;
   max-width: 0;
   overflow: hidden;

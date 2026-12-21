@@ -432,14 +432,6 @@ export async function listCompletedQuotationSummaries(projectId = null) {
   return parseJson(res);
 }
 
-export async function listStockPlanningItems(projectId = null) {
-  const query = projectId !== null && projectId !== undefined && String(projectId).trim()
-    ? `?project_id=${encodeURIComponent(String(projectId).trim())}`
-    : "";
-  const res = await fetch(`/api/quotations/stock-planning/${query}`, { credentials: "include" });
-  return parseJson(res);
-}
-
 export async function listItemsToOrder(projectId = null, stage = null) {
   const params = new URLSearchParams();
   if (projectId) params.append("project_id", String(projectId).trim());
@@ -1049,6 +1041,17 @@ export async function getLcePurchaseItems(purchaseId) {
   return parseJson(res);
 }
 
+export async function checkLceDownstreamImpact(lceId, payload) {
+  const headers = await csrfHeaders();
+  const res = await fetch(`/api/lce-estimates/record/${lceId}/downstream-check/`, {
+    method: "POST",
+    credentials: "include",
+    headers,
+    body: JSON.stringify(payload),
+  });
+  return parseJson(res);
+}
+
 export async function updateLceEstimateById(lceId, payload) {
   const headers = await csrfHeaders();
   const res = await fetch(`/api/lce-estimates/record/${lceId}/`, {
@@ -1162,6 +1165,22 @@ export async function updateLcaActualsById(lcaId, payload) {
     headers,
     body: JSON.stringify(payload),
   });
+  return parseJson(res);
+}
+
+export async function checkLcaDownstreamImpact(payload) {
+  const headers = await csrfHeaders();
+  const res = await fetch("/api/lca/downstream-check/", {
+    method: "POST",
+    credentials: "include",
+    headers,
+    body: JSON.stringify(payload),
+  });
+  return parseJson(res);
+}
+
+export async function checkLcaDeleteById(lcaId) {
+  const res = await fetch(`/api/lca/record/${lcaId}/delete-check/`, { credentials: "include" });
   return parseJson(res);
 }
 
@@ -1313,6 +1332,24 @@ export async function updateLabFurnitureItemCategory(id, payload) {
     credentials: "include",
     headers,
     body: JSON.stringify(payload),
+  });
+  return parseJson(res);
+}
+
+export async function deleteLabFurnitureItemCategory(id) {
+  const headers = await csrfHeaders();
+  delete headers["Content-Type"];
+  const res = await fetch(`/api/lab-furniture-item-categories/${id}/`, {
+    method: "DELETE",
+    credentials: "include",
+    headers,
+  });
+  return parseJson(res);
+}
+
+export async function checkLabFurnitureItemCategoryDownstream(id) {
+  const res = await fetch(`/api/lab-furniture-item-categories/${id}/downstream-check/`, {
+    credentials: "include",
   });
   return parseJson(res);
 }
@@ -1522,6 +1559,16 @@ export async function addStockMaintenanceTypeOption(name) {
 // ── Tasks ─────────────────────────────────────────────────
 export async function listTasks() {
   const res = await fetch("/api/tasks/", { credentials: "include" });
+  return parseJson(res);
+}
+
+export async function getTaskDashboard(userId = "", dateFrom = "", dateTo = "") {
+  const params = new URLSearchParams();
+  if (userId) params.set("user_id", String(userId));
+  if (dateFrom) params.set("date_from", String(dateFrom));
+  if (dateTo) params.set("date_to", String(dateTo));
+  const qs = params.toString();
+  const res = await fetch(`/api/tasks/dashboard/${qs ? `?${qs}` : ""}`, { credentials: "include" });
   return parseJson(res);
 }
 

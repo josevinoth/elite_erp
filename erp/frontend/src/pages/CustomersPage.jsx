@@ -80,6 +80,7 @@ function CustomersPage() {
       deleteFn={deleteFn}
       checkDeleteAllowedFn={checkDeleteAllowedFn}
       includeAuditColumns={true}
+      modalCardClassName="modal-card--item-master"
       tableMaxHeight="60vh"
       stickyHeader
       defaultPageSize={20}

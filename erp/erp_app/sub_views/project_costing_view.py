@@ -88,7 +88,7 @@ class ProjectCostingSummaryView:
 
     def _serialize_summary(self, summary):
         data = ProjectCostingSummarySerializer(summary, context=self.get_serializer_context()).data
-        data["updated_on"] = summary.updated_at.strftime("%Y-%m-%d %H:%M:%S") if getattr(summary, "updated_at", None) else None
+        data["updated_on"] = summary.updated_at.strftime("%d-%m-%Y %H:%M") if getattr(summary, "updated_at", None) else None
         if not data.get("updated_by"):
             data["updated_by"] = getattr(summary.project, "created_by", None) or "—"
         return data
@@ -184,12 +184,21 @@ class ProjectCostingSummaryView:
         if not no_action_retrieval:
             no_action_retrieval = RetrievalStatusInfo.objects.create(status_name=RetrievalStatusInfo.STATUS_NO_ACTION)
 
+        from django.utils import timezone
+        req_user = (
+            self.request.user
+            if (self.request and getattr(self.request, "user", None) and self.request.user.is_authenticated)
+            else None
+        )
+        now_ts = timezone.now()
+
         for row in quotation_items:
             row_status = (
                 default_retrieval
                 if (selected_item_ids is None or row.id in selected_item_ids)
                 else no_action_retrieval
             )
+            is_requested = row_status == default_retrieval
             ProjectCostingItemInfo.objects.create(
                 costing_id=costing,
                 cost_type=row.cost_type,
@@ -211,6 +220,8 @@ class ProjectCostingSummaryView:
                 volume=row.volume,
                 stock_status=row.stock_status,
                 retrieval_status=row_status,
+                requested_by=req_user if is_requested else None,
+                requested_on=now_ts if is_requested else None,
             )
         return costing
 

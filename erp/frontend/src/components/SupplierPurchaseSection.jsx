@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useMemo, useState } from "react";
 import {
   BsClockHistory,
   BsExclamationTriangleFill,
@@ -9,6 +9,7 @@ import {
 } from "react-icons/bs";
 import { Card, CardHeader, CardBody } from "./Card";
 import ConfirmPopupModal from "./ConfirmPopupModal";
+import DateInput from "./DateInput";
 import HistoryModal from "./HistoryModal";
 import StockPurchaseItemModal from "../pages/StockPurchaseItemModal";
 import {
@@ -354,7 +355,7 @@ function VendorAddModal({ onClose, onVendorCreated, vendorCategoryOptions, onAdd
   );
 }
 
-export default function SupplierPurchaseSection({
+const SupplierPurchaseSection = forwardRef(function SupplierPurchaseSection({
   initialVendorDetailId = null,
   stockPurchaseOptions = [],
   costFactor = 0,
@@ -363,7 +364,8 @@ export default function SupplierPurchaseSection({
   foreignCurrencyId = "",
   onForeignCurrencyChange,
   onPurchaseSynced,
-}) {
+  onItemsChanged,
+}, ref) {
   const [notes, setNotes] = useState("");
   const [poOptions, setPoOptions] = useState([]);
   const [selectedPoId, setSelectedPoId] = useState("");
@@ -637,10 +639,6 @@ export default function SupplierPurchaseSection({
       setPurchaseStatus("Invoice date is required.");
       return;
     }
-    if (!statusId) {
-      setPurchaseStatus("Status is required.");
-      return;
-    }
 
     setSavingPurchaseDetails(true);
     try {
@@ -671,6 +669,166 @@ export default function SupplierPurchaseSection({
       setSavingPurchaseDetails(false);
     }
   };
+
+  useEffect(() => {
+    if (onItemsChanged) {
+      onItemsChanged(items);
+    }
+  }, [items, onItemsChanged]);
+
+  const validateFields = () => {
+    setPurchaseStatus("");
+    setItemsStatus("");
+    if (!vendorFormValues.vendor_id) {
+      const msg = "Supplier / Vendor is mandatory.";
+      setPurchaseStatus(msg);
+      return { ok: false, message: msg };
+    }
+    if (!String(vendorFormValues.invoice_number || "").trim()) {
+      const msg = "Invoice Number is mandatory.";
+      setPurchaseStatus(msg);
+      return { ok: false, message: msg };
+    }
+    if (!String(vendorFormValues.invoice_date || "").trim()) {
+      const msg = "Invoice Date is mandatory.";
+      setPurchaseStatus(msg);
+      return { ok: false, message: msg };
+    }
+    const validItems = items.filter((row) => String(row.item_master_id || row.item_code_id || "").trim());
+    if (!validItems.length) {
+      const msg = "At least one purchase item is required.";
+      setItemsStatus(msg);
+      return { ok: false, message: msg };
+    }
+    for (const row of validItems) {
+      const label = row.item_code || row.item_name || "Item";
+      if (!row.uom_id) {
+        const msg = `UOM is mandatory for ${label}.`;
+        setItemsStatus(msg);
+        return { ok: false, message: msg };
+      }
+      if (toNumber(row.quantity) <= 0) {
+        const msg = `Qty Received must be greater than 0 for ${label}.`;
+        setItemsStatus(msg);
+        return { ok: false, message: msg };
+      }
+      if (toNumber(row.unit_price) < 0) {
+        const msg = `Unit Price cannot be negative for ${label}.`;
+        setItemsStatus(msg);
+        return { ok: false, message: msg };
+      }
+    }
+    return { ok: true, validItems };
+  };
+
+  const persistAllToBackend = async () => {
+    const check = validateFields();
+    if (!check.ok) {
+      return check;
+    }
+
+    const cleanedItems = check.validItems.map((row) => ({
+      id: row.rowId,
+      grn_number: row.grn_number || "",
+      item_category_id: row.item_category_id || null,
+      item_category: row.item_category,
+      item_name: row.item_name,
+      item_code: row.item_code,
+      item_code_id: row.item_code_id || row.item_master_id || null,
+      item_master_id: row.item_master_id || row.item_code_id || null,
+      item_type: row.item_type || "BUY",
+      quantity: row.quantity || "0",
+      purchase_qty: row.quantity || "0",
+      unit_price: row.unit_price || "0",
+      total_price: row.total_price || "0",
+      tax: "0",
+      total_after_tax: row.total_price || "0",
+      uom_id: row.uom_id || null,
+      po_item_id: row.po_item_id || null,
+    }));
+
+    const totalVal = toCurrency(cleanedItems.reduce((acc, r) => acc + (toNumber(r.total_price) || 0), 0));
+    const payload = {
+      notes,
+      vendor_id: vendorFormValues.vendor_id,
+      vendor_detail_id: savedPurchaseDetailId || null,
+      purchase_order_id: selectedPoId || null,
+      invoice_number: vendorFormValues.invoice_number,
+      invoice_date: vendorFormValues.invoice_date,
+      items: cleanedItems,
+      status_id: statusId || null,
+      total_value: totalVal,
+      total_after_tax: totalVal,
+    };
+
+    try {
+      setSavingItems(true);
+      setItemsStatus("");
+      const successData = savedPurchaseDetailId
+        ? await updateStockPurchase(savedPurchaseDetailId, payload)
+        : await createStockPurchase(payload);
+
+      const savedSP = successData?.stock_purchase || {};
+      const savedId = savedSP?.id || savedPurchaseDetailId;
+      if (savedId) setSavedPurchaseDetailId(savedId);
+      if (savedSP?.purchase_number) setSpNumber(savedSP.purchase_number);
+
+      const serverItems = Array.isArray(savedSP?.items) ? savedSP.items : [];
+      const syncedRows = serverItems.map((item, idx) => {
+        const tp = item.total_price || "0";
+        return {
+          rowId: item.id || idx + 1,
+          id: item.id,
+          grn_number: item.grn_number || "",
+          item_master_id: item.item_master_id ? String(item.item_master_id) : (item.item_code_id ? String(item.item_code_id) : ""),
+          item_category_id: item.item_category_id ? String(item.item_category_id) : "",
+          item_category: item.item_category || "",
+          item_name: item.item_name || "",
+          item_code: item.item_code || "",
+          item_code_id: item.item_code_id ? String(item.item_code_id) : (item.item_master_id ? String(item.item_master_id) : ""),
+          item_type: item.item_type || "BUY",
+          quantity: item.purchase_qty || item.quantity || "0",
+          unit_price: item.unit_price || "0",
+          total_price: tp,
+          tax: "0",
+          total_after_tax: tp,
+          lce_estimate_id: item.lce_estimate_id || null,
+          uom_id: item.uom_id ? String(item.uom_id) : "",
+          po_item_id: item.po_item_id || null,
+          po_order_qty: item.po_order_qty || "",
+          combined_label: item.combined_label || "",
+        };
+      });
+      if (syncedRows.length) {
+        setItems(syncedRows);
+        setNextItemId((syncedRows.reduce((max, row) => Math.max(max, Number(row.rowId) || 0), 0) || 0) + 1);
+      }
+
+      const lceUpdates = Array.isArray(successData?.lce_cost_updates) ? successData.lce_cost_updates : [];
+      if (lceUpdates.length > 0) {
+        setLceCostAlertModal({ open: true, updates: lceUpdates });
+      }
+      setPurchaseStatus("Purchase details saved.");
+      setItemsStatus("Purchase items saved.");
+      return {
+        ok: true,
+        vendorDetailId: savedId,
+        items: serverItems,
+        itemIds: serverItems.map((i) => i.id),
+      };
+    } catch (error) {
+      const msg = error?.message || "Failed to save purchase details and items.";
+      setItemsStatus(msg);
+      return { ok: false, message: msg };
+    } finally {
+      setSavingItems(false);
+    }
+  };
+
+  useImperativeHandle(ref, () => ({
+    validateFields,
+    persistAll: persistAllToBackend,
+  }));
 
   const persistItemsToBackend = async (newItems) => {
     if (!savedPurchaseDetailId) {
@@ -1029,10 +1187,9 @@ export default function SupplierPurchaseSection({
             <label className="modal-form__label" htmlFor="lca-sp-invoice-date">
               Invoice Date <span style={{ color: "#ef4444" }}>*</span>
             </label>
-            <input
+            <DateInput
               id="lca-sp-invoice-date"
               name="invoice_date"
-              type="date"
               className="auth-input"
               value={vendorFormValues.invoice_date}
               onChange={handleVendorChange}
@@ -1040,48 +1197,14 @@ export default function SupplierPurchaseSection({
           </div>
 
           <div className="modal-form__row">
-            <label className="modal-form__label" htmlFor="lca-sp-status">
-              <span>Status <span style={{ color: "#ef4444" }}>*</span></span>
-            </label>
-            <select
-              id="lca-sp-status"
-              className="auth-input"
-              value={statusId}
-              onChange={(e) => setStatusId(e.target.value)}
-              required
-            >
-              <option value="">Select status</option>
-              {statusOptions.map((opt) => (
-                <option key={opt.id} value={opt.id}>
-                  {opt.name}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="modal-form__row">
             <label className="modal-form__label" htmlFor="lca-sp-total-value">
-              Total Value ({selectedForeignCurrencyCode})
+              Total Cost ({selectedForeignCurrencyCode})
             </label>
             <input
               id="lca-sp-total-value"
               type="number"
               className="auth-input auth-input--readonly"
               value={computedItemsTotalValue}
-              readOnly
-              disabled
-            />
-          </div>
-
-          <div className="modal-form__row">
-            <label className="modal-form__label" htmlFor="lca-sp-total-after-tax">
-              Total After Tax ({selectedForeignCurrencyCode})
-            </label>
-            <input
-              id="lca-sp-total-after-tax"
-              type="number"
-              className="auth-input auth-input--readonly"
-              value={computedTotalAfterTax}
               readOnly
               disabled
             />
@@ -1099,21 +1222,13 @@ export default function SupplierPurchaseSection({
           />
         </div>
 
-        <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: "0.6rem", marginTop: "0.85rem", flexWrap: "wrap" }}>
-          {purchaseStatus ? (
-            <span style={{ marginRight: "auto", fontSize: "0.85rem", fontWeight: 600, color: purchaseStatus.toLowerCase().includes("saved") || purchaseStatus.toLowerCase().includes("updated") || purchaseStatus.toLowerCase().includes("added") ? "#16a34a" : "#dc2626" }}>
+        {purchaseStatus ? (
+          <div style={{ display: "flex", justifyContent: "flex-start", alignItems: "center", marginTop: "0.75rem" }}>
+            <span style={{ fontSize: "0.85rem", fontWeight: 600, color: purchaseStatus.toLowerCase().includes("saved") || purchaseStatus.toLowerCase().includes("updated") || purchaseStatus.toLowerCase().includes("added") ? "#16a34a" : "#dc2626" }}>
               {purchaseStatus}
             </span>
-          ) : null}
-          <button
-            type="button"
-            className="crud-add-btn"
-            onClick={handleSavePurchaseDetails}
-            disabled={savingPurchaseDetails}
-          >
-            {savingPurchaseDetails ? "Saving Purchase Details..." : (savedPurchaseDetailId ? "Update Purchase Details" : "Save Purchase Details")}
-          </button>
-        </div>
+          </div>
+        ) : null}
       </div>
 
       {/* Purchase Items Table */}
@@ -1168,10 +1283,6 @@ export default function SupplierPurchaseSection({
               type="button"
               className="crud-add-btn"
               onClick={() => {
-                if (!savedPurchaseDetailId) {
-                  setItemsStatus("Please save Supplier & Purchase Details first.");
-                  return;
-                }
                 if (!foreignCurrencyId) {
                   setCurrencyError(true);
                   setItemsStatus("Please select Currency before adding items.");
@@ -1182,8 +1293,8 @@ export default function SupplierPurchaseSection({
                 setItemToEdit(null);
                 setShowItemModal(true);
               }}
-              disabled={savingItems || !savedPurchaseDetailId}
-              title={savedPurchaseDetailId ? "Add Item Row" : "Save Purchase Details first"}
+              disabled={savingItems}
+              title="Add Item Row"
             >
               <BsPlusCircleFill aria-hidden="true" /> Add Item
             </button>
@@ -1198,11 +1309,9 @@ export default function SupplierPurchaseSection({
                 <th>GRN No.</th>
                 <th>UOM</th>
                 {selectedPoId ? <th style={{ textAlign: "right" }}>Qty Ordered</th> : null}
-                <th style={{ width: "100px", textAlign: "right" }}>Qty Received *</th>
-                <th style={{ width: "115px", textAlign: "right" }}>Unit Price ({selectedForeignCurrencyCode}) *</th>
-                <th style={{ width: "80px", textAlign: "right" }}>Tax (%)</th>
-                <th style={{ textAlign: "right" }}>Total Price</th>
-                <th style={{ textAlign: "right" }}>Total After Tax</th>
+                <th style={{ minWidth: "120px", textAlign: "right", whiteSpace: "nowrap" }}>Qty Received *</th>
+                <th style={{ minWidth: "155px", textAlign: "right", whiteSpace: "nowrap" }}>Unit Price ({selectedForeignCurrencyCode}) *</th>
+                <th style={{ textAlign: "right" }}>Total Cost ({selectedForeignCurrencyCode})</th>
                 <th style={{ textAlign: "right" }}>LCA Cost (OMR)/Unit</th>
                 <th style={{ textAlign: "center" }}>Action</th>
               </tr>
@@ -1217,7 +1326,7 @@ export default function SupplierPurchaseSection({
                   [row.item_code, row.item_category, row.item_name].filter(Boolean).join(" _ ");
                 const qtyNum = toNumber(row.quantity);
                 const lcaTotalForRow = toNumber(row.total_price) * toNumber(costFactor);
-                const perUnitLca = qtyNum > 0 && costFactor > 0 ? toCurrency(lcaTotalForRow / qtyNum, 3) : "—";
+                const perUnitLca = qtyNum > 0 && costFactor > 0 ? toCurrency(lcaTotalForRow / qtyNum, 3) : "0.000";
 
                 return (
                   <tr key={row.rowId}>
@@ -1261,21 +1370,7 @@ export default function SupplierPurchaseSection({
                         disabled={isStubRow}
                       />
                     </td>
-                    <td style={{ textAlign: "right" }}>
-                      <input
-                        type="number"
-                        min="0"
-                        max="100"
-                        step="any"
-                        className="auth-input"
-                        style={{ width: "70px", textAlign: "right", padding: "0.25rem 0.4rem" }}
-                        value={row.tax}
-                        onChange={(e) => handleItemValueChange(row.rowId, "tax", e.target.value)}
-                        disabled={isStubRow}
-                      />
-                    </td>
-                    <td style={{ textAlign: "right", fontWeight: 600 }}>{toCurrency(row.total_price, currencyDecimals)}</td>
-                    <td style={{ textAlign: "right", fontWeight: 700, color: "#0f766e" }}>{toCurrency(row.total_after_tax, currencyDecimals)}</td>
+                    <td style={{ textAlign: "right", fontWeight: 700, color: "#0f766e" }}>{toCurrency(row.total_price, currencyDecimals)}</td>
                     <td style={{ textAlign: "right", fontWeight: 600 }}>{perUnitLca}</td>
                     <td style={{ textAlign: "center" }}>
                       <div style={{ display: "inline-flex", gap: "0.3rem", alignItems: "center" }}>
@@ -1327,21 +1422,13 @@ export default function SupplierPurchaseSection({
           </table>
         </div>
 
-        <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: "0.8rem", marginTop: "0.85rem", flexWrap: "wrap" }}>
-          {itemsStatus ? (
-            <span style={{ marginRight: "auto", fontSize: "0.85rem", fontWeight: 600, color: itemsStatus.toLowerCase().includes("saved") || itemsStatus.toLowerCase().includes("loaded") ? "#16a34a" : "#dc2626" }}>
+        {itemsStatus ? (
+          <div style={{ display: "flex", justifyContent: "flex-start", alignItems: "center", marginTop: "0.75rem" }}>
+            <span style={{ fontSize: "0.85rem", fontWeight: 600, color: itemsStatus.toLowerCase().includes("saved") || itemsStatus.toLowerCase().includes("loaded") ? "#16a34a" : "#dc2626" }}>
               {itemsStatus}
             </span>
-          ) : null}
-          <button
-            type="button"
-            className="crud-add-btn"
-            disabled={savingItems || !savedPurchaseDetailId}
-            onClick={() => persistItemsToBackend(items)}
-          >
-            {savingItems ? "Saving Purchase Items..." : "Save Purchase Items & Sync to LCA"}
-          </button>
-        </div>
+          </div>
+        ) : null}
       </div>
 
       {deleteDialog.open ? (
@@ -1442,4 +1529,6 @@ export default function SupplierPurchaseSection({
       />
     </div>
   );
-}
+});
+
+export default SupplierPurchaseSection;

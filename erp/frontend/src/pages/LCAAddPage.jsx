@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import PageLoader from "../components/PageLoader";
 import {
@@ -8,6 +8,7 @@ import {
   BsPlusCircleFill,
 } from "react-icons/bs";
 import {
+  checkLcaDownstreamImpact,
   createLcaChargeTypeOption,
   createLcaActuals,
   getLcaActualsById,
@@ -19,6 +20,7 @@ import {
 import { getSessionUser } from "../services/sessionUser";
 import { Card, CardHeader, CardBody } from "../components/Card";
 import ConfirmPopupModal from "../components/ConfirmPopupModal";
+import AddChargeTypeModal from "../components/AddChargeTypeModal";
 import SupplierPurchaseSection from "../components/SupplierPurchaseSection";
 import "../styles/LCAAddPage.css";
 
@@ -43,8 +45,8 @@ const EDITABLE_FIELDS = [
   ["advance_payment_value", "Advance Payment Value"],
   ["bank_exchange_rate", "Bank Exchange Rate - Advance Payment"],
   ["bank_exchange_rate_balance", "Bank Exchange Rate - Balance Payment"],
-  ["bank_muscat_charge_advance_payment", "Bank Muscat Charge - Advance Payment"],
-  ["bank_muscat_charge_balance_payment", "Bank Muscat Charge - Balance Payment"],
+  ["bank_muscat_charge_advance_payment", "Bank Charge - Advance Payment"],
+  ["bank_muscat_charge_balance_payment", "Bank Charge - Balance Payment"],
   ["freight_charge", "Freight Charge"],
   ["oman_customs_boe_charge_omr", "Oman Customs BOE Charge (OMR)"],
   ["rop_customs_inspection_charge", "ROP Customs Inspection Charge"],
@@ -73,8 +75,8 @@ const EXTRA_FIELDS = [
 ];
 
 const DEFAULT_FIELD_VALUES = {
-  bank_exchange_rate: "1",
-  bank_exchange_rate_balance: "1",
+  bank_exchange_rate: "0",
+  bank_exchange_rate_balance: "0",
   oman_customs_boe_charge_omr: "15",
   rop_customs_inspection_charge: "20",
   unloading_charge_muscat_stores_1: "20",
@@ -155,10 +157,16 @@ const calculateFormulas = (nextForm) => {
 
   const totalSupplierPriceOmr = advancePaymentValueOmr + balancePaymentValueOmr;
 
-  const bankMuscatAdvance = toNumber(nextForm.bank_muscat_charge_advance_payment);
-  const bankMuscatBalance = toNumber(nextForm.bank_muscat_charge_balance_payment);
+  if (advancePaymentValue <= 0) {
+    nextForm.bank_muscat_charge_advance_payment = "0";
+  }
+  if (balancePaymentValue <= 0) {
+    nextForm.bank_muscat_charge_balance_payment = "0";
+  }
+  const bankMuscatAdvance = advancePaymentValue <= 0 ? 0 : toNumber(nextForm.bank_muscat_charge_advance_payment);
+  const bankMuscatBalance = balancePaymentValue <= 0 ? 0 : toNumber(nextForm.bank_muscat_charge_balance_payment);
   const freight = toNumber(nextForm.freight_charge);
-  const customs = (totalSupplierPriceOmr + freight) * 1.01 * 0.05;
+  const customs = toNumber(nextForm.customs_duty_omr);
   const boe = toNumber(nextForm.oman_customs_boe_charge_omr);
   const rop = toNumber(nextForm.rop_customs_inspection_charge);
   const unload1 = toNumber(nextForm.unloading_charge_muscat_stores_1);
@@ -181,7 +189,6 @@ const calculateFormulas = (nextForm) => {
 
   return {
     ...nextForm,
-    customs_duty_omr: toFixed(customs, 3),
     total_supplier_price: toFixed(totalSupplierPrice, 3),
     advance_payment_value_omr: toFixed(advancePaymentValueOmr, 3),
     balance_payment_value: toFixed(balancePaymentValue, 3),
@@ -275,8 +282,7 @@ function PurchaseItemModal({
                 <th>Item Code</th>
                 <th>Unit Price ({selectedForeignCurrencyCode})</th>
                 <th>Purchase Qty</th>
-                <th>Total Price ({selectedForeignCurrencyCode})</th>
-                <th>Total Price After Tax / Unit ({selectedForeignCurrencyCode})</th>
+                <th>Total Cost ({selectedForeignCurrencyCode})</th>
               </tr>
             </thead>
             <tbody>
@@ -316,7 +322,6 @@ function PurchaseItemModal({
                     <td>{item.unit_price ?? "0.00"}</td>
                     <td>{item.purchase_qty ?? item.quantity ?? "0"}</td>
                     <td>{item.total_price}</td>
-                    <td>{calculatePriceAfterTaxPerUnit(item)}</td>
                   </tr>
                 );
               })}
@@ -338,6 +343,19 @@ function LCAAddPage() {
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState("");
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const [backConfirmOpen, setBackConfirmOpen] = useState(false);
+  const [downstreamConfirmModal, setDownstreamConfirmModal] = useState({
+    open: false,
+    updates: [],
+    pendingPayload: null,
+  });
+  const [chargeTypeModal, setChargeTypeModal] = useState({
+    open: false,
+    fieldKey: null,
+    saving: false,
+  });
+  const supplierSectionRef = useRef(null);
 
   const [stockPurchaseOptions, setStockPurchaseOptions] = useState([]);
   const [vendorDetailId, setVendorDetailId] = useState(null);
@@ -454,29 +472,99 @@ function LCAAddPage() {
     return selected ? selected.currency_code : "FC";
   }, [currencyOptions, form.foreign_currency_id]);
 
+  const isOmrCurrency = String(selectedForeignCurrencyCode || "").toUpperCase() === "OMR";
+  const advPaymentVal = toNumber(form.advance_payment_value);
+  const balPaymentVal = toNumber(form.balance_payment_value);
+  const advExchangeRequired = !isOmrCurrency && advPaymentVal > 0;
+  const balExchangeRequired = !isOmrCurrency && balPaymentVal > 0;
+  const advExchangeDisabled = isOmrCurrency || advPaymentVal <= 0;
+  const balExchangeDisabled = isOmrCurrency || balPaymentVal <= 0;
+
+  useEffect(() => {
+    if (!isOmrCurrency) return;
+    setForm((prev) => {
+      if (
+        String(prev.bank_exchange_rate) === "1" &&
+        String(prev.bank_exchange_rate_balance) === "1" &&
+        String(prev.bank_muscat_charge_advance_payment) === "0" &&
+        String(prev.bank_muscat_charge_balance_payment) === "0" &&
+        String(prev.customs_duty_omr) === "0" &&
+        String(prev.oman_customs_boe_charge_omr) === "0" &&
+        String(prev.rop_customs_inspection_charge) === "0"
+      ) {
+        return prev;
+      }
+      return calculateFormulas({
+        ...prev,
+        bank_exchange_rate: "1",
+        bank_exchange_rate_balance: "1",
+        bank_muscat_charge_advance_payment: "0",
+        bank_muscat_charge_balance_payment: "0",
+        customs_duty_omr: "0",
+        oman_customs_boe_charge_omr: "0",
+        rop_customs_inspection_charge: "0",
+      });
+    });
+  }, [isOmrCurrency]);
+
   const withForeignCurrencyLabel = (fieldKey, baseLabel) =>
     FOREIGN_CURRENCY_KEYS.has(fieldKey)
       ? `${baseLabel} (${selectedForeignCurrencyCode})`
       : baseLabel;
 
   const handleChange = (key, value) => {
-    setForm((prev) => calculateFormulas({ ...prev, [key]: value }));
+    setForm((prev) => {
+      const next = { ...prev, [key]: value };
+      if (key === "foreign_currency_id") {
+        const selected = currencyOptions.find((c) => String(c.value) === String(value));
+        if (String(selected?.currency_code || "").toUpperCase() === "OMR") {
+          next.bank_exchange_rate = "1";
+          next.bank_exchange_rate_balance = "1";
+          next.bank_muscat_charge_advance_payment = "0";
+          next.bank_muscat_charge_balance_payment = "0";
+          next.customs_duty_omr = "0";
+          next.oman_customs_boe_charge_omr = "0";
+          next.rop_customs_inspection_charge = "0";
+        } else if (String(prev._prev_currency_code || "").toUpperCase() === "OMR") {
+          if (String(next.oman_customs_boe_charge_omr) === "0") next.oman_customs_boe_charge_omr = "15";
+          if (String(next.rop_customs_inspection_charge) === "0") next.rop_customs_inspection_charge = "20";
+        }
+        next._prev_currency_code = selected?.currency_code || "";
+      }
+      return calculateFormulas(next);
+    });
   };
 
-  const handleAddChargeType = async (fieldKey) => {
-    const name = window.prompt("Enter new charge type:");
-    if (!name || !name.trim()) return;
+  const handleAddChargeType = (fieldKey) => {
+    setChargeTypeModal({ open: true, fieldKey, saving: false });
+  };
+
+  const handleChargeTypeModalSubmit = async (name) => {
+    const fieldKey = chargeTypeModal.fieldKey;
+    if (
+      chargeTypeOptions.some(
+        (o) => String(o?.name || "").trim().toLowerCase() === name.toLowerCase()
+      )
+    ) {
+      return "Charge type already exists.";
+    }
+    setChargeTypeModal((prev) => ({ ...prev, saving: true }));
     try {
-      const res = await createLcaChargeTypeOption(name.trim());
+      const res = await createLcaChargeTypeOption(name);
       const newOption = res?.charge_type;
       if (newOption) {
         setChargeTypeOptions((prev) =>
           [...prev, newOption].sort((a, b) => a.name.localeCompare(b.name))
         );
-        handleChange(fieldKey, newOption.name);
+        if (fieldKey) {
+          handleChange(fieldKey, newOption.name);
+        }
       }
+      setChargeTypeModal({ open: false, fieldKey: null, saving: false });
+      return null;
     } catch (err) {
-      alert(err.message || "Failed to create charge type.");
+      setChargeTypeModal((prev) => ({ ...prev, saving: false }));
+      return err.message || "Failed to create charge type.";
     }
   };
 
@@ -535,44 +623,181 @@ function LCAAddPage() {
     });
   };
 
-  const handleSave = async () => {
+  const handleSupplierItemsChanged = useCallback((nextItems = []) => {
+    const valid = Array.isArray(nextItems)
+      ? nextItems.filter((it) => String(it.item_master_id || it.item_code_id || "").trim())
+      : [];
+    setLinkedItems(valid);
+    const ids = valid.map((i) => i.id).filter(Boolean);
+    setSelectedItemIds(ids);
+    const calculatedExWorks = calculateLinkedItemsTotalPrice(valid);
+    setForm((prev) =>
+      calculateFormulas({
+        ...prev,
+        ex_works_material_cost: toFixed(calculatedExWorks, 3),
+      })
+    );
+  }, []);
+
+  const executeLcaSave = async (payload) => {
     setSaving(true);
-    setStatus("");
-
-    const payload = {
-      ...form,
-      vendor_detail_id: vendorDetailId,
-      item_ids: selectedItemIds,
-      created_by: getSessionUser()?.username || "System",
-    };
-
     try {
       const res = lcaId
         ? await updateLcaActualsById(lcaId, payload)
         : await createLcaActuals(payload);
 
       const savedId = res?.lca_actuals?.id || lcaId;
+      setHasUnsavedChanges(false);
       setStatus("Saved successfully!");
       if (!lcaId && savedId) {
         navigate(`/projects/lca/record/${savedId}`, { replace: true });
       }
+      return true;
     } catch (err) {
       setStatus(err.message || "Failed to save LCA record.");
+      return false;
     } finally {
       setSaving(false);
     }
   };
 
+  const handleSave = async (skipDownstreamCheck = false) => {
+    if (saving) return false;
+    setStatus("");
+    if (supplierSectionRef.current?.validateFields) {
+      const spCheck = supplierSectionRef.current.validateFields();
+      if (!spCheck?.ok) {
+        setStatus(spCheck?.message || "Please complete all mandatory Supplier & Purchase fields.");
+        return false;
+      }
+    }
+
+    const totalLca = toNumber(form.total);
+    const costFactor = toNumber(form.cost_factor);
+    if (advExchangeRequired && toNumber(form.bank_exchange_rate) <= 0) {
+      setStatus("Bank Exchange Rate - Advance Payment is required and must be greater than 0 when Advance Payment Value > 0.");
+      return false;
+    }
+    if (balExchangeRequired && toNumber(form.bank_exchange_rate_balance) <= 0) {
+      setStatus("Bank Exchange Rate - Balance Payment is required and must be greater than 0 when Balance Payment Value > 0.");
+      return false;
+    }
+    if (linkedItems.length === 0) {
+      setStatus("Cannot save an empty LCA. Please add at least one purchase item first.");
+      return false;
+    }
+    if (totalLca <= 0 || costFactor <= 0) {
+      setStatus("LCA cost cannot be 0. Please ensure Total LCA (OMR) and Cost Factor are greater than 0 before saving.");
+      return false;
+    }
+    const zeroLcaItems = linkedItems.filter((it) => toNumber(it.unit_price) * costFactor <= 0);
+    if (zeroLcaItems.length > 0) {
+      setStatus("LCA cost cannot be 0 for linked items. Please ensure every item's Unit Price and Cost Factor are greater than 0.");
+      return false;
+    }
+
+    setSaving(true);
+
+    try {
+      let resolvedVendorDetailId = vendorDetailId;
+      let resolvedItemIds = selectedItemIds;
+      let resolvedExWorks = form.ex_works_material_cost;
+
+      if (supplierSectionRef.current?.persistAll) {
+        const spRes = await supplierSectionRef.current.persistAll();
+        if (!spRes?.ok) {
+          setStatus(spRes?.message || "Failed to save purchase details and items.");
+          return false;
+        }
+        resolvedVendorDetailId = spRes.vendorDetailId || resolvedVendorDetailId;
+        resolvedItemIds = Array.isArray(spRes.itemIds) ? spRes.itemIds : resolvedItemIds;
+        if (resolvedVendorDetailId) setVendorDetailId(resolvedVendorDetailId);
+        if (Array.isArray(spRes.items)) {
+          setLinkedItems(spRes.items);
+          setSelectedItemIds(resolvedItemIds);
+          resolvedExWorks = toFixed(calculateLinkedItemsTotalPrice(spRes.items), 3);
+        }
+      }
+
+      const nextForm = calculateFormulas({
+        ...form,
+        ex_works_material_cost: resolvedExWorks,
+      });
+      setForm(nextForm);
+
+      const payload = {
+        ...nextForm,
+        vendor_detail_id: resolvedVendorDetailId,
+        item_ids: resolvedItemIds,
+        created_by: getSessionUser()?.username || "System",
+        apply_downstream_updates: true,
+      };
+
+      if (skipDownstreamCheck !== true) {
+        try {
+          const checkRes = await checkLcaDownstreamImpact({
+            ...payload,
+            lca_id: lcaId || null,
+          });
+          if (checkRes?.has_downstream_impact && Array.isArray(checkRes.lce_updates) && checkRes.lce_updates.length > 0) {
+            setSaving(false);
+            setDownstreamConfirmModal({
+              open: true,
+              updates: checkRes.lce_updates,
+              pendingPayload: payload,
+            });
+            return false;
+          }
+        } catch (_chkErr) {
+          // Non-blocking check fallback
+        }
+      }
+
+      return await executeLcaSave(payload);
+    } catch (err) {
+      setStatus(err.message || "Failed to save LCA record.");
+      setSaving(false);
+      return false;
+    }
+  };
+
+  const handleBackToList = () => {
+    if (!hasUnsavedChanges) {
+      navigate("/projects/lca");
+      return;
+    }
+    setBackConfirmOpen(true);
+  };
+
   const formatLcaId = (id) => `LCA_${String(id).padStart(3, "0")}`;
 
   return (
-    <section className="lca-page-container">
+    <section className="lca-page-container" onChangeCapture={() => setHasUnsavedChanges(true)}>
       {loading ? (
         <PageLoader label="Loading..." />
       ) : (
         <div
           style={{ width: "100%", display: "flex", flexDirection: "column", alignItems: "center" }}
         >
+          <div
+            style={{
+              width: "91%",
+              maxWidth: "1260px",
+              minWidth: "720px",
+              margin: "0 auto 0.75rem",
+              display: "flex",
+              justifyContent: "flex-start",
+            }}
+          >
+            <button
+              type="button"
+              className="crud-add-btn"
+              onClick={handleBackToList}
+              disabled={saving}
+            >
+              Back to List
+            </button>
+          </div>
           {/* ========== CARD 3: Supplier Purchase & Items ========== */}
           <Card className="lca-card lca-card--items mb-3 lca-accordion-card">
             <CardHeader
@@ -594,6 +819,7 @@ function LCAAddPage() {
             {linkedItemsOpen && (
               <CardBody>
                 <SupplierPurchaseSection
+                  ref={supplierSectionRef}
                   initialVendorDetailId={vendorDetailId}
                   stockPurchaseOptions={stockPurchaseOptions}
                   costFactor={form.cost_factor}
@@ -601,47 +827,20 @@ function LCAAddPage() {
                   currencyOptions={currencyOptions}
                   foreignCurrencyId={form.foreign_currency_id}
                   onForeignCurrencyChange={(val) => handleChange("foreign_currency_id", val)}
-                  onPurchaseSynced={async ({ vendorDetailId: vdId, items, itemIds }) => {
+                  onItemsChanged={handleSupplierItemsChanged}
+                  onPurchaseSynced={({ vendorDetailId: vdId, items, itemIds }) => {
                     if (vdId) setVendorDetailId(vdId);
-                    let nextFormState = form;
-                    let idsToLink = selectedItemIds;
                     if (Array.isArray(items)) {
                       setLinkedItems(items);
-                      idsToLink = Array.isArray(itemIds) ? itemIds : items.map((i) => i.id).filter(Boolean);
+                      const idsToLink = Array.isArray(itemIds) ? itemIds : items.map((i) => i.id).filter(Boolean);
                       setSelectedItemIds(idsToLink);
                       const calculatedExWorks = calculateLinkedItemsTotalPrice(items);
-                      nextFormState = calculateFormulas({
-                        ...form,
-                        ex_works_material_cost: toFixed(calculatedExWorks, 3),
-                      });
-                      setForm(nextFormState);
-                    }
-                    if (!lcaId && vdId) {
-                      try {
-                        const created = await createLcaActuals({
-                          ...nextFormState,
-                          vendor_detail_id: vdId,
-                          item_ids: idsToLink,
-                          created_by: getSessionUser()?.username || "System",
-                        });
-                        const newId = created?.lca_actuals?.id;
-                        if (newId) {
-                          navigate(`/projects/lca/record/${newId}`, { replace: true });
-                        }
-                      } catch (_err) {
-                        // Keep form open if auto-create fails
-                      }
-                    } else if (lcaId && Array.isArray(items)) {
-                      try {
-                        await updateLcaActualsById(lcaId, {
-                          ...nextFormState,
-                          vendor_detail_id: vdId || vendorDetailId,
-                          item_ids: idsToLink,
-                          created_by: getSessionUser()?.username || "System",
-                        });
-                      } catch (_err) {
-                        // Non-blocking sync
-                      }
+                      setForm((prev) =>
+                        calculateFormulas({
+                          ...prev,
+                          ex_works_material_cost: toFixed(calculatedExWorks, 3),
+                        })
+                      );
                     }
                   }}
                 />
@@ -650,6 +849,7 @@ function LCAAddPage() {
           </Card>
 
           {/* ========= CARD 1: Add/Edit LCA (Main Form) ========= */}
+          {linkedItems.length > 0 && (
           <Card className="lca-card mb-3">
             <CardHeader>
               <h2>Add/Edit LCA</h2>
@@ -662,7 +862,7 @@ function LCAAddPage() {
             <CardBody>
               <div className="lca-fields-grid">
 
-                {/* Header: LCA Number + Foreign Currency */}
+                {/* Header: LCA Number */}
                 <div className="lca-field-pair">
                   <label className="lca-label">LCA Number</label>
                   <div className="lca-input">
@@ -673,24 +873,6 @@ function LCAAddPage() {
                       disabled
                       readOnly
                     />
-                  </div>
-                </div>
-
-                <div className="lca-field-pair">
-                  <label className="lca-label">Foreign Currency</label>
-                  <div className="lca-input">
-                    <select
-                      className="form-control"
-                      value={form["foreign_currency_id"] || ""}
-                      onChange={(e) => handleChange("foreign_currency_id", e.target.value)}
-                    >
-                      <option value="">Select currency</option>
-                      {currencyOptions.map((o) => (
-                        <option key={o.value} value={o.value}>
-                          {o.label}
-                        </option>
-                      ))}
-                    </select>
                   </div>
                 </div>
 
@@ -918,13 +1100,18 @@ function LCAAddPage() {
 
                 {/* 9. BANK EXCHANGE RATE - ADVANCE PAYMENT */}
                 <div className="lca-field-pair">
-                  <label className="lca-label">BANK EXCHANGE RATE - ADVANCE PAYMENT</label>
+                  <label className="lca-label">
+                    BANK EXCHANGE RATE - ADVANCE PAYMENT{advExchangeRequired ? <span style={{ color: "#ef4444" }}> *</span> : null}
+                  </label>
                   <div className="lca-input">
                     <input
                       type="number"
                       step="any"
-                      className="form-control lca-input--green"
-                      value={form["bank_exchange_rate"]}
+                      className={`form-control lca-input--green${advExchangeDisabled ? " lca-input--readonly" : ""}`}
+                      value={advExchangeDisabled && !isOmrCurrency ? "0" : form["bank_exchange_rate"]}
+                      disabled={advExchangeDisabled}
+                      readOnly={advExchangeDisabled}
+                      required={advExchangeRequired}
                       onChange={(e) => handleChange("bank_exchange_rate", e.target.value)}
                     />
                   </div>
@@ -963,13 +1150,18 @@ function LCAAddPage() {
 
                 {/* 12. BANK EXCHANGE RATE - BALANCE PAYMENT */}
                 <div className="lca-field-pair">
-                  <label className="lca-label">BANK EXCHANGE RATE - BALANCE PAYMENT</label>
+                  <label className="lca-label">
+                    BANK EXCHANGE RATE - BALANCE PAYMENT{balExchangeRequired ? <span style={{ color: "#ef4444" }}> *</span> : null}
+                  </label>
                   <div className="lca-input">
                     <input
                       type="number"
                       step="any"
-                      className="form-control lca-input--green"
-                      value={form["bank_exchange_rate_balance"]}
+                      className={`form-control lca-input--green${balExchangeDisabled ? " lca-input--readonly" : ""}`}
+                      value={balExchangeDisabled && !isOmrCurrency ? "0" : form["bank_exchange_rate_balance"]}
+                      disabled={balExchangeDisabled}
+                      readOnly={balExchangeDisabled}
+                      required={balExchangeRequired}
                       onChange={(e) => handleChange("bank_exchange_rate_balance", e.target.value)}
                     />
                   </div>
@@ -1003,29 +1195,33 @@ function LCAAddPage() {
                   </div>
                 </div>
 
-                {/* 15. BANK MUSCAT CHARGE - ADVANCE PAYMENT */}
+                {/* 15. BANK CHARGE - ADVANCE PAYMENT */}
                 <div className="lca-field-pair">
-                  <label className="lca-label">BANK MUSCAT CHARGE - ADVANCE PAYMENT</label>
+                  <label className="lca-label">BANK CHARGE - ADVANCE PAYMENT</label>
                   <div className="lca-input">
                     <input
                       type="number"
                       step="0.001"
-                      className="form-control"
-                      value={form["bank_muscat_charge_advance_payment"]}
+                      className={`form-control${advExchangeDisabled ? " lca-input--readonly" : ""}`}
+                      value={advExchangeDisabled ? "0" : form["bank_muscat_charge_advance_payment"]}
+                      disabled={advExchangeDisabled}
+                      readOnly={advExchangeDisabled}
                       onChange={(e) => handleChange("bank_muscat_charge_advance_payment", e.target.value)}
                     />
                   </div>
                 </div>
 
-                {/* 16. BANK MUSCAT CHARGE - BALANCE PAYMENT */}
+                {/* 16. BANK CHARGE - BALANCE PAYMENT */}
                 <div className="lca-field-pair">
-                  <label className="lca-label">BANK MUSCAT CHARGE - BALANCE PAYMENT</label>
+                  <label className="lca-label">BANK CHARGE - BALANCE PAYMENT</label>
                   <div className="lca-input">
                     <input
                       type="number"
                       step="0.001"
-                      className="form-control"
-                      value={form["bank_muscat_charge_balance_payment"]}
+                      className={`form-control${balExchangeDisabled ? " lca-input--readonly" : ""}`}
+                      value={balExchangeDisabled ? "0" : form["bank_muscat_charge_balance_payment"]}
+                      disabled={balExchangeDisabled}
+                      readOnly={balExchangeDisabled}
                       onChange={(e) => handleChange("bank_muscat_charge_balance_payment", e.target.value)}
                     />
                   </div>
@@ -1046,18 +1242,17 @@ function LCAAddPage() {
                 </div>
 
                 {/* 18. CUSTOMS DUTY (OMR) */}
-                {/* 18. CUSTOMS DUTY (OMR) (Formula) */}
                 <div className="lca-field-pair">
                   <label className="lca-label">CUSTOMS DUTY (OMR)</label>
                   <div className="lca-input">
                     <input
                       type="number"
                       step="0.001"
-                      className="form-control lca-input--red lca-input--readonly"
+                      className={`form-control lca-input--red${isOmrCurrency ? " lca-input--readonly" : ""}`}
                       value={form["customs_duty_omr"]}
-                      readOnly
-                      disabled
-                      title="(Total Supplier Price OMR + Freight Charge) * 1.01 * 5%"
+                      disabled={isOmrCurrency}
+                      readOnly={isOmrCurrency}
+                      onChange={(e) => handleChange("customs_duty_omr", e.target.value)}
                     />
                   </div>
                 </div>
@@ -1069,8 +1264,10 @@ function LCAAddPage() {
                     <input
                       type="number"
                       step="0.001"
-                      className="form-control"
+                      className={`form-control${isOmrCurrency ? " lca-input--readonly" : ""}`}
                       value={form["oman_customs_boe_charge_omr"]}
+                      disabled={isOmrCurrency}
+                      readOnly={isOmrCurrency}
                       onChange={(e) => handleChange("oman_customs_boe_charge_omr", e.target.value)}
                     />
                   </div>
@@ -1083,8 +1280,10 @@ function LCAAddPage() {
                     <input
                       type="number"
                       step="0.001"
-                      className="form-control lca-input--green"
+                      className={`form-control lca-input--green${isOmrCurrency ? " lca-input--readonly" : ""}`}
                       value={form["rop_customs_inspection_charge"]}
+                      disabled={isOmrCurrency}
+                      readOnly={isOmrCurrency}
                       onChange={(e) => handleChange("rop_customs_inspection_charge", e.target.value)}
                     />
                   </div>
@@ -1164,6 +1363,7 @@ function LCAAddPage() {
               </div>{/* /lca-fields-grid */}
             </CardBody>
           </Card>
+          )}
 
           {/* ========== Bottom Page Actions ========== */}
           <div className="lca-page-actions" style={{ alignItems: "center", flexWrap: "wrap", gap: "0.75rem" }}>
@@ -1178,21 +1378,23 @@ function LCAAddPage() {
                 {status}
               </span>
             ) : null}
-            <button
-              type="button"
-              className="crud-add-btn"
-              onClick={handleSave}
-              disabled={saving || loading}
-            >
-              <BsPlusCircleFill aria-hidden="true" />
-              <span>{saving ? "Saving..." : "Save LCA Details"}</span>
-            </button>
+            {linkedItems.length > 0 && (
+              <button
+                type="button"
+                className="crud-add-btn"
+                onClick={handleSave}
+                disabled={saving || loading}
+              >
+                <BsPlusCircleFill aria-hidden="true" />
+                <span>{saving ? "Saving..." : "Save LCA Details"}</span>
+              </button>
+            )}
             <button
               type="button"
               className="modal-btn modal-btn--cancel"
-              onClick={() => navigate("/projects/lca")}
+              onClick={handleBackToList}
             >
-              Cancel
+              Back to List
             </button>
           </div>
         </div>
@@ -1209,6 +1411,103 @@ function LCAAddPage() {
           onClose={() => setModalOpen(false)}
         />
       ) : null}
+
+      <ConfirmPopupModal
+        open={downstreamConfirmModal.open}
+        title="Downstream LCE, Item Master & WIP Project Impact"
+        type="warning"
+        maxWidth="760px"
+        confirmLabel={saving ? "Saving..." : "Confirm & Save LCA"}
+        cancelLabel="Cancel"
+        confirmDisabled={saving}
+        cancelDisabled={saving}
+        onConfirm={async () => {
+          const pending = downstreamConfirmModal.pendingPayload;
+          setDownstreamConfirmModal({ open: false, updates: [], pendingPayload: null });
+          if (pending) {
+            await executeLcaSave(pending);
+          }
+        }}
+        onCancel={() => {
+          setDownstreamConfirmModal({ open: false, updates: [], pendingPayload: null });
+        }}
+      >
+        <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
+          <p style={{ margin: 0, fontSize: "0.9rem", color: "#334155", lineHeight: 1.5 }}>
+            The new unit LCA cost in OMR is higher than the existing unit max LCE cost in OMR. Saving this LCA will revise the{" "}
+            <strong>LCE cost</strong> and impact downstream activities up to{" "}
+            <strong>Open / Work In Progress (WIP) Project Quotations</strong>:
+          </p>
+          <ul
+            style={{
+              margin: 0,
+              paddingLeft: "1.25rem",
+              fontSize: "0.84rem",
+              color: "#9a3412",
+              lineHeight: 1.6,
+              maxHeight: "40vh",
+              overflowY: "auto",
+            }}
+          >
+            {(downstreamConfirmModal.updates || []).map((u, idx) => (
+              <li key={`${u.item_code}-${u.lce_id}-${idx}`} style={{ marginBottom: "0.45rem" }}>
+                <strong>{u.item_code}</strong> ({u.item_name}) in <strong>{u.lce_code}</strong>:
+                {u.unit_lca_cost_omr ? (
+                  <div>
+                    Unit LCA Cost (OMR): <strong>{u.unit_lca_cost_omr}</strong> vs Existing Max LCE Cost (OMR):{" "}
+                    <strong>{u.existing_max_lce_cost}</strong>
+                  </div>
+                ) : null}
+                <div>
+                  Actual Cost: {u.old_actual_cost} &rarr; <strong>{u.new_actual_cost}</strong> | LCE Cost:{" "}
+                  {u.old_lce_cost} &rarr; <strong>{u.new_lce_cost}</strong>
+                  {u.will_update_master ? (
+                    <span>
+                      {" "}
+                      | Item Master LCE: {u.current_master_lce_cost} &rarr; <strong>{u.new_lce_cost}</strong>
+                    </span>
+                  ) : null}
+                </div>
+                {Array.isArray(u.wip_projects) && u.wip_projects.length > 0 ? (
+                  <div style={{ color: "#b91c1c", fontSize: "0.8rem" }}>
+                    WIP Projects Affected:{" "}
+                    {u.wip_projects.map((p) => `${p.project_code} (${p.stage})`).join(", ")}
+                  </div>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </div>
+      </ConfirmPopupModal>
+
+      <AddChargeTypeModal
+        open={chargeTypeModal.open}
+        saving={chargeTypeModal.saving}
+        onClose={() => setChargeTypeModal({ open: false, fieldKey: null, saving: false })}
+        onSubmit={handleChargeTypeModalSubmit}
+      />
+
+      <ConfirmPopupModal
+        open={backConfirmOpen}
+        title="Unsaved Changes"
+        type="warning"
+        message="You have unsaved changes. Do you want to save this LCA record before going back to the list?"
+        confirmLabel={saving ? "Saving..." : "Yes"}
+        cancelLabel="No"
+        confirmDisabled={saving}
+        cancelDisabled={saving}
+        onConfirm={async () => {
+          const ok = await handleSave();
+          setBackConfirmOpen(false);
+          if (ok) {
+            navigate("/projects/lca");
+          }
+        }}
+        onCancel={() => {
+          setBackConfirmOpen(false);
+          navigate("/projects/lca");
+        }}
+      />
     </section>
   );
 }

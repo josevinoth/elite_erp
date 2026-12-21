@@ -7,6 +7,7 @@ import { listStockAcceptanceItems, updateStockAcceptanceItem } from "../services
 import AlertMessage from "../components/AlertMessage";
 import { getSessionUser } from "../services/sessionUser";
 import TableSearchAndDownload from "../components/TableSearchAndDownload";
+import { formatDateTimeDMY } from "../utils/dateUtils";
 import "../styles/ProjectCostingSummary.css";
 
 const STATUS_ITEM_SUPPLIED = "Item Supplied";
@@ -126,7 +127,7 @@ function StockAcceptancePage() {
      { key: "size", label: "Size (L x W x H)", exportValue: formatSize },
      { key: "volume", label: "Volume" },
      { key: "updated_by", label: "Updated By", exportValue: (row) => row?.updated_by || "—" },
-     { key: "updated_on", label: "Updated On", exportValue: (row) => row?.updated_on || (row?.updated_at ? new Date(row.updated_at).toLocaleString() : "—") },
+     { key: "updated_on", label: "Updated On", exportValue: (row) => formatDateTimeDMY(row?.updated_at || row?.updated_on) || "—" },
      { key: "retrieval_status", label: "Retrieval Status", exportValue: (row) => row?.retrieval_status?.status_name || STATUS_ITEM_SUPPLIED },
    ];
 
@@ -307,7 +308,7 @@ function StockAcceptancePage() {
                   <td>{formatSize(row)}</td>
                   <td className="project-costing-table__right">{row.volume}</td>
                   <td>{row?.updated_by || "—"}</td>
-                  <td>{row?.updated_on || (row?.updated_at ? new Date(row?.updated_at).toLocaleString() : "—")}</td>
+                  <td>{formatDateTimeDMY(row?.updated_at || row?.updated_on) || "—"}</td>
                   <td>{row?.retrieval_status?.status_name || STATUS_ITEM_SUPPLIED}</td>
                   <td>
                     <div className="stock-acceptance-actions">

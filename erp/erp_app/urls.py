@@ -22,7 +22,6 @@ from .sub_views.project_quotation_api import (
     project_quotation_summary_api_view,
     check_project_quotation_lce_updates_api_view,
     apply_project_quotation_lce_updates_api_view,
-    stock_planning_api_view,
 )
 from .sub_views.project_costing_api import (
     project_costing_quotations_api_view,
@@ -43,6 +42,7 @@ from .sub_views.lab_furniture_item_api import (
     item_requested_projects_api_view,
     item_ordered_pos_api_view,
     item_consumed_projects_api_view,
+    check_item_category_downstream_api_view,
     update_lab_furniture_item_category_api_view,
 )
 from .sub_views.stock_purchase_api import (
@@ -82,6 +82,8 @@ from .views import (
     create_lce_estimate_api_view,
     create_lca_charge_type_option_api_view,
     create_lca_actuals_api_view,
+    check_lca_delete_api_view,
+    check_lca_downstream_api_view,
     lca_actuals_meta_api_view,
     lca_actuals_record_api_view,
     lca_purchase_items_api_view,
@@ -122,6 +124,7 @@ from .views import (
     item_costing_cost_preview_api_view,
     lab_furniture_item_detail_api_view,
     lce_cost_detail_api_view,
+    check_lce_downstream_api_view,
     lce_estimate_meta_api_view,
     lce_estimate_record_api_view,
     lce_items_api_view,
@@ -166,6 +169,7 @@ from .views import (
     list_stock_purchases_api_view,
     list_task_meta_api_view,
     list_tasks_api_view,
+    task_dashboard_api_view,
     list_timesheet_meta_api_view,
     list_timesheets_api_view,
     list_unread_message_notifications_api_view,
@@ -280,7 +284,6 @@ urlpatterns = [
     path("api/quotations/", quotations_api_view, name="api-quotations-list-create"),
     path("api/quotations/list/", quotations_list_api_view, name="api-quotations-list"),
     path("api/quotations/create/", quotation_create_api_view, name="api-quotations-create"),
-    path("api/quotations/stock-planning/", stock_planning_api_view, name="api-quotations-stock-planning"),
     path("api/stocks/items-to-order/", items_to_order_api_view, name="api-stocks-items-to-order"),
     path("api/quotations/<int:pk>/", quotation_detail_api_view, name="api-quotations-detail"),
     path("api/project-quotation/<int:pk>/summary/", project_quotation_summary_api_view, name="api-project-quotation-summary"),
@@ -403,6 +406,7 @@ urlpatterns = [
     ),
     # tasks
     path("api/tasks/", list_tasks_api_view, name="api-tasks-list"),
+    path("api/tasks/dashboard/", task_dashboard_api_view, name="api-tasks-dashboard"),
     path("api/tasks/meta/", list_task_meta_api_view, name="api-tasks-meta"),
     path("api/tasks/create/", create_task_api_view, name="api-tasks-create"),
     path("api/tasks/template/", download_task_template_api_view, name="api-tasks-template"),
@@ -531,6 +535,11 @@ urlpatterns = [
         name="api-lce-estimates-record",
     ),
     path(
+        "api/lce-estimates/record/<int:lce_id>/downstream-check/",
+        check_lce_downstream_api_view,
+        name="api-lce-estimates-downstream-check",
+    ),
+    path(
         "api/lce-estimates/purchase-items/<int:purchase_id>/",
         lce_purchase_items_api_view,
         name="api-lce-purchase-items",
@@ -583,6 +592,16 @@ urlpatterns = [
         name="api-lca-record",
     ),
     path(
+        "api/lca/record/<int:lca_id>/delete-check/",
+        check_lca_delete_api_view,
+        name="api-lca-delete-check",
+    ),
+    path(
+        "api/lca/downstream-check/",
+        check_lca_downstream_api_view,
+        name="api-lca-downstream-check",
+    ),
+    path(
         "api/lca/purchase-items/<int:purchase_id>/",
         lca_purchase_items_api_view,
         name="api-lca-purchase-items",
@@ -607,6 +626,11 @@ urlpatterns = [
         "api/lab-furniture-item-categories/<int:pk>/",
         update_lab_furniture_item_category_api_view,
         name="api-lab-furniture-item-categories-update",
+    ),
+    path(
+        "api/lab-furniture-item-categories/<int:pk>/downstream-check/",
+        check_item_category_downstream_api_view,
+        name="api-lab-furniture-item-categories-downstream-check",
     ),
     path("api/lab-furniture-items/create/", create_lab_furniture_item_api_view, name="api-lab-furniture-items-create"),
     path("api/lab-furniture-items/<int:pk>/", lab_furniture_item_detail_api_view, name="api-lab-furniture-items-detail"),

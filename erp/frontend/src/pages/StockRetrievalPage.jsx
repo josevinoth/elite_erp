@@ -7,6 +7,7 @@ import PageLoader from "../components/PageLoader";
 import { listStockRetrievalItems, updateStockRetrievalItem } from "../services/crudApi";
 import AlertMessage from "../components/AlertMessage";
 import TableSearchAndDownload from "../components/TableSearchAndDownload";
+import { formatDateTimeDMY } from "../utils/dateUtils";
 import "../styles/StockRetrieval.css";
 
 const STATUS_NO_ACTION = "No Action";
@@ -150,7 +151,7 @@ function StockRetrievalPage() {
     { key: "requested_by_name", label: "Requested By" },
     { key: "requested_on", label: "Requested On" },
     { key: "updated_by", label: "Updated By", exportValue: (row) => row?.updated_by || row?.requested_by_name || "—" },
-    { key: "updated_on", label: "Updated On", exportValue: (row) => row?.updated_on || (row?.updated_at ? new Date(row.updated_at).toLocaleString() : (row?.requested_on ? new Date(row.requested_on).toLocaleString() : "—")) },
+    { key: "updated_on", label: "Updated On", exportValue: (row) => formatDateTimeDMY(row?.updated_at || row?.updated_on || row?.requested_on) || "—" },
     { key: "grn_retrieval_status_name", label: "Retrieval Status", exportValue: (row) => normalizeRejectedOption(row?.grn_retrieval_status_name || row?.retrieval_status?.status_name || STATUS_ITEM_REQUESTED) },
     { key: "rejection_comment", label: "Rejection Comments" },
   ];
@@ -410,9 +411,9 @@ function StockRetrievalPage() {
                       <td className="stock-retrieval-table__right">{row.available_stock_qty}</td>
                       <td className="stock-retrieval-table__right">{row.grn_allocated_qty}</td>
                       <td>{row?.requested_by_name || "-"}</td>
-                      <td>{row?.requested_on ? new Date(row.requested_on).toLocaleString() : "-"}</td>
+                      <td>{row?.requested_on ? formatDateTimeDMY(row.requested_on) : "-"}</td>
                       <td>{row?.updated_by || row?.requested_by_name || "—"}</td>
-                      <td>{row?.updated_on || (row?.updated_at ? new Date(row.updated_at).toLocaleString() : (row?.requested_on ? new Date(row.requested_on).toLocaleString() : "—"))}</td>
+                      <td>{formatDateTimeDMY(row?.updated_at || row?.updated_on || row?.requested_on) || "—"}</td>
                       <td className="stock-retrieval-table__center">
                         <span className={`stock-retrieval-badge ${getRetrievalBadgeClass(row?.grn_retrieval_status_name || row?.retrieval_status?.status_name)}`}>
                           {normalizeRejectedOption(row?.grn_retrieval_status_name || row?.retrieval_status?.status_name)}

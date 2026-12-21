@@ -4,7 +4,6 @@ import {
   BsBarChartFill,
   BsBell,
   BsBoxSeam,
-  BsBoxArrowUpRight,
   BsBuildingFill,
   BsCalculatorFill,
   BsClipboardData,
@@ -22,17 +21,18 @@ import {
 } from "react-icons/bs";
 import HomeSideNav from "../components/HomeSideNav";
 import { listPendingRegistrations } from "../services/authApi";
-import { listLayoutDrawingApprovals, listStockPlanningItems, listItemsToOrder } from "../services/crudApi";
+import { listLayoutDrawingApprovals, listItemsToOrder } from "../services/crudApi";
 
-function HomeLayout({ currentUser }) {
+function HomeLayout({ currentUser, children = null }) {
   const [pendingCount, setPendingCount] = useState(0);
   const [layoutApprovalCount, setLayoutApprovalCount] = useState(0);
-  const [stockPlanningCount, setStockPlanningCount] = useState(0);
   const [itemsToOrderCount, setItemsToOrderCount] = useState(0);
   const roleName = String(currentUser?.role || "").toLowerCase();
   const teamName = String(currentUser?.team || "").toLowerCase();
   const isAdmin = roleName === "admin" || roleName === "super admin" || roleName === "staff";
   const isSuperAdmin = Boolean(currentUser?.is_superuser) || roleName === "super admin";
+  const userEmail = String(currentUser?.email || "").trim().toLowerCase();
+  const canAccessLca = isSuperAdmin || userEmail === "accounts@elitelabfurniture.com";
   const isCdcTeam = teamName === "cdc team";
 
   useEffect(() => {
@@ -55,16 +55,6 @@ function HomeLayout({ currentUser }) {
       .then((data) => setPendingCount(data.count || 0))
       .catch(() => {});
   }, [isAdmin]);
-
-  useEffect(() => {
-    listStockPlanningItems()
-      .then((data) => {
-        setStockPlanningCount(Array.isArray(data.items) ? data.items.length : 0);
-      })
-      .catch(() => {
-        setStockPlanningCount(0);
-      });
-  }, []);
 
   useEffect(() => {
     listItemsToOrder()
@@ -106,27 +96,23 @@ function HomeLayout({ currentUser }) {
       badge: layoutApprovalCount,
       theme: "violet",
     },
-    {
-      title: "Stock Planning",
-      stat: stockPlanningCount > 0 ? `${stockPlanningCount} items to plan` : "No pending planning items",
-      to: "/stock-planning",
-      icon: BsKanbanFill,
-      badge: stockPlanningCount,
-      theme: "amber",
-    },
-    { title: "Suppliers", stat: "Supplier directory", to: "/vendors", icon: BsBuildingFill, theme: "rose" },
-    { title: "Customer Master", stat: "Customer directory", to: "/customers", icon: BsPersonBadge, theme: "blue" },
-    ...(isSuperAdmin || isAdmin
+    { title: "Supplier", stat: "Supplier directory", to: "/vendors", icon: BsBuildingFill, theme: "rose" },
+    { title: "Customer", stat: "Customer directory", to: "/customers", icon: BsPersonBadge, theme: "blue" },
+    ...(isSuperAdmin
       ? [
           {
-            title: "Landing Cost Estimate (LCE)",
+            title: "LCE",
             stat: "Landing cost estimate records",
             to: "/projects/costing",
             icon: BsCalculatorFill,
             theme: "emerald",
           },
+        ]
+      : []),
+    ...(canAccessLca
+      ? [
           {
-            title: "Landing Cost Actuals (LCA)",
+            title: "LCA",
             stat: "Landing cost actuals records",
             to: "/projects/lca",
             icon: BsReceiptCutoff,
@@ -134,8 +120,7 @@ function HomeLayout({ currentUser }) {
           },
         ]
       : []),
-    { title: "Orders", stat: "Project Orders", to: "/stocks", icon: BsBoxArrowUpRight, theme: "purple" },
-    { title: "Stocks", stat: "Purchase and maintenance", to: "/stocks", icon: BsBarChartFill, theme: "emerald" },
+    { title: "Stock", stat: "Purchase and maintenance", to: "/stocks", icon: BsBarChartFill, theme: "emerald" },
     {
       title: "Items to Order",
       stat: itemsToOrderCount > 0 ? `${itemsToOrderCount} items to order` : "No pending items to order",
@@ -176,8 +161,9 @@ function HomeLayout({ currentUser }) {
 
   return (
     <section className="home-layout">
-      <HomeSideNav badges={{ pendingCount }} isAdmin={isAdmin} isCdcTeam={isCdcTeam} isSuperAdmin={isSuperAdmin} />
+      <HomeSideNav badges={{ pendingCount }} isAdmin={isAdmin} isCdcTeam={isCdcTeam} isSuperAdmin={isSuperAdmin} canAccessLca={canAccessLca} />
       <main className="home-main">
+        {children || (
         <div className="dashboard-grid">
           {dashboardCards.map((card) => {
             const cardBody = (
@@ -224,6 +210,7 @@ function HomeLayout({ currentUser }) {
             );
           })}
         </div>
+        )}
       </main>
     </section>
   );

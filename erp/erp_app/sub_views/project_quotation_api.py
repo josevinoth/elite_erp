@@ -473,10 +473,14 @@ def initiate_quotation_item_retrieval_api_view(request, pk):
                 used_costing_ids.add(matched.id)
                 st_name = (matched.retrieval_status.status_name if matched.retrieval_status else "No Action").strip().lower()
                 if st_name == "no action":
+                    from django.utils import timezone
                     matched.retrieval_status = requested_status
-                    matched.save(update_fields=["retrieval_status", "updated_at"])
+                    matched.requested_by = request.user
+                    matched.requested_on = timezone.now()
+                    matched.save(update_fields=["retrieval_status", "requested_by", "requested_on", "updated_at"])
                     updated_count += 1
             else:
+                from django.utils import timezone
                 ProjectCostingItemInfo.objects.create(
                     costing_id=existing_costing,
                     cost_type=q_row.cost_type,
@@ -498,6 +502,8 @@ def initiate_quotation_item_retrieval_api_view(request, pk):
                     volume=q_row.volume,
                     stock_status=q_row.stock_status,
                     retrieval_status=requested_status,
+                    requested_by=request.user,
+                    requested_on=timezone.now(),
                 )
                 updated_count += 1
 
@@ -1050,17 +1056,6 @@ def project_quotation_item_detail_api_view(request, pk):
         return error_response
     payload = ProjectQuotationSummaryView(request).detail_payload(updated_row.quotation_number)
     return Response({"success": True, **payload}, status=status.HTTP_200_OK)
-
-
-@api_view(["GET"])
-def stock_planning_api_view(request):
-    not_allowed = _ensure_authenticated(request)
-    if not_allowed:
-        return not_allowed
-
-    project_id = request.GET.get("project_id")
-    payload = ProjectQuotationSummaryView(request).list_payload(project_id=project_id)
-    return Response(payload, status=status.HTTP_200_OK)
 
 
 @api_view(["GET"])

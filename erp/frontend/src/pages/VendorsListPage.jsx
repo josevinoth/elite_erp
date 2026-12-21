@@ -1,3 +1,5 @@
+import { formatDateTimeDMY } from "../utils/dateUtils";
+
 function normalizeUpdatedBy(val) {
   if (!val) return "";
   if (typeof val === "object") {
@@ -154,7 +156,7 @@ function VendorsListPage() {
           v.email_id,
           v.address,
           v.updated_by,
-          v.updated_on || (v.updated_at ? new Date(v.updated_at).toLocaleString() : ""),
+          formatDateTimeDMY(v.updated_at || v.updated_on),
         ].some((val) => String(val || "").toLowerCase().includes(q))
       );
     }
@@ -165,7 +167,7 @@ function VendorsListPage() {
         activeFilters.every(([key, filterVal]) => {
           const valToSearch =
             key === "updated_on"
-              ? v.updated_on || (v.updated_at ? new Date(v.updated_at).toLocaleString() : "")
+              ? formatDateTimeDMY(v.updated_at || v.updated_on)
               : v[key];
           return String(valToSearch ?? "").toLowerCase().includes(String(filterVal).trim().toLowerCase());
         })
@@ -321,7 +323,7 @@ function VendorsListPage() {
                     <td>{vendor.email_id || "-"}</td>
                     <td className="vendor-table__address">{vendor.address || "-"}</td>
                     <td>{normalizeUpdatedBy(vendor.updated_by) || "—"}</td>
-                    <td>{vendor.updated_on || (vendor.updated_at ? new Date(vendor.updated_at).toLocaleString() : "—")}</td>
+                    <td>{formatDateTimeDMY(vendor.updated_at || vendor.updated_on) || "—"}</td>
                     <td onClick={(e) => e.stopPropagation()}>
                       <div className="vendor-table__actions">
                         <button

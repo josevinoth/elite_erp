@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { listProjects } from '../services/crudApi';
+import { formatDateTimeDMY } from '../utils/dateUtils';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   BsPencilSquare,
@@ -26,6 +27,7 @@ import {
   getLatestCutOptimiserId
 } from '../services/crudApi';
 import { getSessionUser } from '../services/sessionUser';
+import ConfirmPopupModal from '../components/ConfirmPopupModal';
 
 function incrementRevision(value) {
   const raw = String(value || '1').trim();
@@ -510,6 +512,8 @@ const CutSheetOptimiser = () => {
   const [loadingProjects, setLoadingProjects] = useState(true);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const [backConfirmOpen, setBackConfirmOpen] = useState(false);
   const navigate = useNavigate();
   const { recordId } = useParams(); // recordId param for edit mode
   const isEdit = Boolean(recordId);
@@ -888,7 +892,7 @@ const CutSheetOptimiser = () => {
       doc.setFontSize(10);
       doc.text(`Project: ${projectLabel}`, logoDataUrl ? 27 : margin, currentY);
       currentY += 5;
-      doc.text(`Generated: ${new Date().toLocaleString()}`, logoDataUrl ? 27 : margin, currentY);
+      doc.text(`Generated: ${formatDateTimeDMY(new Date())}`, logoDataUrl ? 27 : margin, currentY);
       currentY += 8;
 
       // Results block
@@ -1267,8 +1271,7 @@ const CutSheetOptimiser = () => {
   }
 
   // Submit handler (save to backend)
-  const handleSubmit = async (e) => {
-    e.preventDefault();
+  const saveCutSheetRecord = async ({ navigateOnCreate = true } = {}) => {
     setError('');
     setSuccess('');
     setSaving(true);
@@ -1284,13 +1287,14 @@ const CutSheetOptimiser = () => {
             if (!isEdit && saved.cutOptimiserId) {
               setCutOptimiserId(saved.cutOptimiserId);
             }
+            setHasUnsavedChanges(false);
             setSuccess(isEdit ? 'Record updated successfully!' : 'Record created successfully!');
-            if (!isEdit && saved.dbId) {
+            if (navigateOnCreate && !isEdit && saved.dbId) {
               setTimeout(() => {
                 navigate(`/projects/cut-optimiser/record/${saved.dbId}`);
               }, 500);
             }
-            return;
+            return true;
           } catch (err) {
             if (isDuplicateRevisionError(err)) {
               const latestRev = await getLatestRevisionForProject(projectId);
@@ -1300,7 +1304,7 @@ const CutSheetOptimiser = () => {
               );
 
               if (!confirmed) {
-                return;
+                return false;
               }
 
               revisionToTry = nextRevision;
@@ -1321,15 +1325,28 @@ const CutSheetOptimiser = () => {
             setError(msg);
             // eslint-disable-next-line no-console
             console.error('Backend error:', err);
-            return;
+            return false;
           }
         }
       };
 
-      await saveWithRetry();
+      return await saveWithRetry();
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    await saveCutSheetRecord({ navigateOnCreate: true });
+  };
+
+  const handleBackToList = () => {
+    if (!hasUnsavedChanges) {
+      navigate('/projects/cut-optimiser');
+      return;
+    }
+    setBackConfirmOpen(true);
   };
 
   const renderResultsSection = () => {
@@ -1631,14 +1648,15 @@ const CutSheetOptimiser = () => {
   };
 
   return (
-      <section className="module-page cut-sheet-optimiser-page">
+      <section className="module-page cut-sheet-optimiser-page" onChangeCapture={() => setHasUnsavedChanges(true)}>
         <div className="crud-page__header" style={{ marginBottom: '0.8rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
           <h1 className="module-page__title module-page__title--cutting" style={{ margin: 0 }}>CutSheet Optimiser</h1>
           <button
               type="button"
               className="crud-add-btn"
               style={{ minWidth: 0, padding: '0.5rem 1.5rem', fontSize: '1rem', fontWeight: 500, background: '#1ccfc9', color: '#fff', border: 'none', borderRadius: '8px', display: 'flex', alignItems: 'center', gap: '0.5rem', boxShadow: 'none', cursor: 'pointer' }}
-              onClick={() => navigate('/projects/cut-optimiser')}
+              onClick={handleBackToList}
+              disabled={saving}
           >
             Back to List
           </button>
@@ -2093,6 +2111,27 @@ const CutSheetOptimiser = () => {
               {error && <p className="users-status users-status--error">{error}</p>}
             </form>
           )}
+        <ConfirmPopupModal
+          open={backConfirmOpen}
+          title="Unsaved Changes"
+          type="warning"
+          message="You have unsaved changes. Do you want to save this CutSheet Optimiser record before going back to the list?"
+          confirmLabel={saving ? 'Saving...' : 'Yes'}
+          cancelLabel="No"
+          confirmDisabled={saving}
+          cancelDisabled={saving}
+          onConfirm={async () => {
+            const ok = await saveCutSheetRecord({ navigateOnCreate: false });
+            setBackConfirmOpen(false);
+            if (ok) {
+              navigate('/projects/cut-optimiser');
+            }
+          }}
+          onCancel={() => {
+            setBackConfirmOpen(false);
+            navigate('/projects/cut-optimiser');
+          }}
+        />
       </section>
   );
 };

@@ -7,6 +7,7 @@ import { listStockReturnItems, updateStockReturnItem } from "../services/crudApi
 import { getSessionUser } from "../services/sessionUser";
 import AlertMessage from "../components/AlertMessage";
 import TableSearchAndDownload from "../components/TableSearchAndDownload";
+import { formatDateTimeDMY } from "../utils/dateUtils";
 import "../styles/StockRetrieval.css";
 
 const toNumber = (value) => {
@@ -343,7 +344,7 @@ function StockReturnPage() {
                       <td className="stock-retrieval-table__right">{row.return_qty || "0"}</td>
                       <td>{row.return_allocation}</td>
                       <td>{row?.updated_by || "—"}</td>
-                      <td>{row?.updated_on || (row?.updated_at ? new Date(row?.updated_at).toLocaleString() : "—")}</td>
+                      <td>{formatDateTimeDMY(row?.updated_at || row?.updated_on) || "—"}</td>
                       <td>{row?.retrieval_status?.status_name || "Item Return"}</td>
                       <td>
                         <div className="stock-retrieval-actions">

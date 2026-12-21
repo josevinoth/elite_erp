@@ -95,7 +95,7 @@ class ProjectQuotationSummaryInfo(models.Model):
                 )
             ),
             Decimal("0"),
-        )
+        ).quantize(Decimal("0.01"))
 
     def _sync_project_snapshot(self):
         self.project_name = normalize_text(getattr(self.project, "project_name", ""))
@@ -114,13 +114,13 @@ class ProjectQuotationSummaryInfo(models.Model):
             petrol_expenses=self.petrol_expenses,
             transport_installation_team=self.transport_installation_team,
         )
-        self.final_material_cost = totals["final_material_cost"]
-        self.total_cost_to_elite = totals["total_cost_to_elite"]
-        self.total_markup = totals["total_markup"]
-        self.planned_order_value = totals["planned_order_value"]
-        self.discount = totals["discount"]
-        self.undiscounted_quote_value = totals["undiscounted_quote_value"]
-        self.factor = totals["factor"]
+        self.final_material_cost = self._as_decimal(totals["final_material_cost"]).quantize(Decimal("0.01"))
+        self.total_cost_to_elite = self._as_decimal(totals["total_cost_to_elite"]).quantize(Decimal("0.01"))
+        self.total_markup = self._as_decimal(totals["total_markup"]).quantize(Decimal("0.01"))
+        self.planned_order_value = self._as_decimal(totals["planned_order_value"]).quantize(Decimal("0.01"))
+        self.discount = self._as_decimal(totals["discount"]).quantize(Decimal("0.01"))
+        self.undiscounted_quote_value = self._as_decimal(totals["undiscounted_quote_value"]).quantize(Decimal("0.01"))
+        self.factor = self._as_decimal(totals["factor"]).quantize(Decimal("0.0001"))
 
     def full_recalculate(self):
         self.total_material_cost = self._material_items_total()
@@ -133,7 +133,7 @@ class ProjectQuotationSummaryInfo(models.Model):
         self._sync_project_snapshot()
         if not getattr(self, "status_id", None):
             self.status_id = get_default_quotation_status_name()
-        self.total_material_cost = self._as_decimal(self.total_material_cost)
+        self.total_material_cost = self._as_decimal(self.total_material_cost).quantize(Decimal("0.01"))
         self.petrol_expenses = self._as_int(self.petrol_expenses)
         self.transport_installation_team = self._as_int(self.transport_installation_team)
         self.contingency = self._as_int(self.contingency)
@@ -143,7 +143,7 @@ class ProjectQuotationSummaryInfo(models.Model):
         self.unloading = self._as_int(self.unloading)
         self.installation = self._as_int(self.installation)
         self.business_development = self._as_int(self.business_development)
-        self.markup = self._as_decimal(self.markup)
+        self.markup = self._as_decimal(self.markup).quantize(Decimal("0.0001"))
 
         status_name = getattr(getattr(self, "status", None), "status_name", self.status_id or "")
         if status_name == self.STATUS_COMPLETED:
