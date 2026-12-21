@@ -2,7 +2,7 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
 // Local Django dev server runs on 8000.
-const backendTarget = "http://127.0.0.1:8000";
+const backendTarget = process.env.VITE_API_TARGET || "http://127.0.0.1:8000";
 const publicBase = "/static/";
 
 export default defineConfig({
