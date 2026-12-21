@@ -1390,9 +1390,6 @@ function LCEAddPage() {
         if (mismatched.length > 0) {
           issues.push(`${code}: LCE currency is ${lceCurr}, while LCA purchase history is in ${mismatched.join(", ")}.`);
         }
-        if (lceCurr !== "OMR" && (toNumber(row.min_cost) > 0 || toNumber(row.max_cost) > 0)) {
-          issues.push(`${code}: Min/Max Cost are in OMR while Actual Cost is in ${lceCurr}.`);
-        }
       }
     });
 

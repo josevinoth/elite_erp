@@ -1658,7 +1658,7 @@ function ProjectQuotationPage({ projectId = null, embedded = false, onSummarySta
       </div>
 
       {roomPopup.message ? (
-        <p className={`users-status ${getPopupClassName(roomPopup.type)} pq-room-popup`}>
+        <p className={`${getStatusClassName(roomPopup.type)} pq-room-popup`}>
           {roomPopup.message}
         </p>
       ) : null}
@@ -2247,7 +2247,7 @@ function ProjectQuotationPage({ projectId = null, embedded = false, onSummarySta
             />
 
             {roomPopup.message ? (
-              <p className={`users-status ${getPopupClassName(roomPopup.type)} pq-room-popup-modal`}>
+              <p className={`${getStatusClassName(roomPopup.type)} pq-room-popup-modal`}>
                 {roomPopup.message}
               </p>
             ) : null}
