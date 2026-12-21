@@ -1038,21 +1038,31 @@ def _first_duplicate_code_for_invoice(invoice_number, items_payload, exclude_pur
 def sync_all_master_item_physical_qty():
     """
     Recalculates physical_qty on all LabFurnitureItem records based on
-    total purchased quantity from StockPurchaseItem records (GRNs),
+    available (unconsumed) quantity from StockPurchaseItem records (GRNs),
     and updates physical_plus_ordered_qty, to_order_qty, and
     to_order_qty_including_free_stock.
     """
-    from django.db.models import Sum
+    from django.db.models import Case, DecimalField, F, Sum, When
+    from django.db.models.functions import Greatest
+
+    balance_expr = Greatest(
+        Case(
+            When(purchase_qty__gt=0, then=F("purchase_qty") - F("quantity")),
+            default=F("quantity"),
+            output_field=DecimalField(max_digits=14, decimal_places=2),
+        ),
+        Decimal("0"),
+    )
     purchased_by_item = dict(
         StockPurchaseItem.objects.filter(item_code__isnull=False)
         .values("item_code_id")
-        .annotate(tot=Sum("quantity"))
+        .annotate(tot=Sum(balance_expr))
         .values_list("item_code_id", "tot")
     )
     purchased_by_code = dict(
         StockPurchaseItem.objects.filter(item_code__isnull=False)
         .values("item_code__item_code")
-        .annotate(tot=Sum("quantity"))
+        .annotate(tot=Sum(balance_expr))
         .values_list("item_code__item_code", "tot")
     )
 

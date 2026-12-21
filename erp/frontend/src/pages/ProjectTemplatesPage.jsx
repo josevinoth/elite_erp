@@ -5,6 +5,7 @@ import {
   BsBoxes,
   BsSearch,
   BsX,
+  BsFiles,
 } from "react-icons/bs";
 import ConfirmPopupModal from "../components/ConfirmPopupModal";
 import Select from "react-select";
@@ -30,7 +31,8 @@ export default function ProjectTemplatesPage() {
 
   // Modal state
   const [modalOpen, setModalOpen] = useState(false);
-  const [modalMode, setModalMode] = useState("add"); // 'add' | 'edit'
+  const [modalMode, setModalMode] = useState("add"); // 'add' | 'edit' | 'clone'
+  const [cloneSourceName, setCloneSourceName] = useState("");
   const [editingId, setEditingId] = useState(null);
   const [modalLoading, setModalLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -85,7 +87,12 @@ export default function ProjectTemplatesPage() {
   const labItemOptions = useMemo(() => {
     return labItems.map((item) => {
       const code = item.item_code || "";
-      const category = item.item_category?.name || item.item_category_name || "";
+      const category =
+        (typeof item.item_category === "string"
+          ? item.item_category
+          : item.item_category?.name) ||
+        item.item_category_name ||
+        "";
       const name = item.item_name || "";
       const label = `${code} _ ${category} _ ${name}`.replace(/^[ _]+|[ _]+$/g, "");
       return {
@@ -109,11 +116,50 @@ export default function ProjectTemplatesPage() {
   const handleOpenAdd = () => {
     setModalMode("add");
     setEditingId(null);
+    setCloneSourceName("");
     setFormName("");
     setFormDescription("");
     setFormItems([]);
     setItemSearchFilter("");
     setModalOpen(true);
+  };
+
+  const handleOpenClone = async (templateId) => {
+    setModalMode("clone");
+    setEditingId(null);
+    setModalLoading(true);
+    setModalOpen(true);
+    setItemSearchFilter("");
+    try {
+      const data = await getProjectTemplate(templateId);
+      const tmpl = data.template || {};
+      const srcName = tmpl.name || "";
+      setCloneSourceName(srcName);
+      setFormName(srcName ? `${srcName}_COPY` : "");
+      setFormDescription(tmpl.description || "");
+      const items = (tmpl.items || []).map((it) => ({
+        item_code_id: it.item_code_id,
+        item_code: it.item_code,
+        item_category_name: it.item_category_name,
+        item_name: it.item_name,
+        uom: it.uom,
+        qty: it.qty,
+      }));
+      setFormItems(items);
+    } catch (err) {
+      alert(err?.message || "Failed to load template details for cloning.");
+      setModalOpen(false);
+    } finally {
+      setModalLoading(false);
+    }
+  };
+
+  const handleSwitchToClone = () => {
+    const srcName = formName.trim();
+    setCloneSourceName(srcName);
+    setModalMode("clone");
+    setEditingId(null);
+    setFormName(srcName ? `${srcName}_COPY` : "");
   };
 
   const handleOpenEdit = async (templateId) => {
@@ -167,9 +213,14 @@ export default function ProjectTemplatesPage() {
         ...copy[index],
         item_code_id: item.id,
         item_code: item.item_code || "",
-        item_category_name: item.item_category?.name || item.item_category_name || "",
+        item_category_name:
+          (typeof item.item_category === "string"
+            ? item.item_category
+            : item.item_category?.name) ||
+          item.item_category_name ||
+          "",
         item_name: item.item_name || "",
-        uom: item.uom?.name || "",
+        uom: (typeof item.uom === "string" ? item.uom : item.uom?.name) || "",
       };
       return copy;
     });
@@ -216,7 +267,7 @@ export default function ProjectTemplatesPage() {
         items: validItems,
       };
 
-      if (modalMode === "add") {
+      if (modalMode === "add" || modalMode === "clone") {
         await createProjectTemplate(payload);
       } else {
         await updateProjectTemplate(editingId, payload);
@@ -363,6 +414,18 @@ export default function ProjectTemplatesPage() {
                     <div className="users-actions" style={{ justifyContent: "center" }}>
                       <button
                         type="button"
+                        className="users-action"
+                        aria-label="Clone"
+                        title="Clone Template"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleOpenClone(tmpl.id);
+                        }}
+                      >
+                        <BsFiles aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
                         className="users-action users-action--delete"
                         aria-label="Delete"
                         title="Delete Template"
@@ -422,7 +485,11 @@ export default function ProjectTemplatesPage() {
               }}
             >
               <h2 style={{ fontSize: "1.15rem", fontWeight: "600", margin: 0 }}>
-                {modalMode === "add" ? "Add Project Template" : `Edit Project Template: ${formName}`}
+                {modalMode === "add"
+                  ? "Add Project Template"
+                  : modalMode === "clone"
+                  ? `Clone Project Template${cloneSourceName ? `: ${cloneSourceName}` : ""}`
+                  : `Edit Project Template: ${formName}`}
               </h2>
               <button
                 type="button"
@@ -612,12 +679,36 @@ export default function ProjectTemplatesPage() {
                 >
                   Cancel
                 </button>
+                {modalMode === "edit" ? (
+                  <button
+                    type="button"
+                    className="modal-btn"
+                    style={{
+                      backgroundColor: "#eef2ff",
+                      color: "#3b5bdb",
+                      border: "1px solid #bac8ff",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "0.35rem",
+                    }}
+                    onClick={handleSwitchToClone}
+                    disabled={saving || modalLoading}
+                  >
+                    <BsFiles aria-hidden="true" /> Clone as New
+                  </button>
+                ) : null}
                 <button
                   type="submit"
                   className="crud-add-btn"
                   disabled={saving || modalLoading}
                 >
-                  {saving ? "Saving..." : modalMode === "add" ? "Create Template" : "Save Changes"}
+                  {saving
+                    ? "Saving..."
+                    : modalMode === "add"
+                    ? "Create Template"
+                    : modalMode === "clone"
+                    ? "Save as New Template"
+                    : "Save Changes"}
                 </button>
               </div>
             </form>
