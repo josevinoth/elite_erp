@@ -5,8 +5,8 @@ import {
   BsBoxes,
   BsSearch,
   BsX,
-  BsFiles,
 } from "react-icons/bs";
+import { FaClone } from "react-icons/fa";
 import ConfirmPopupModal from "../components/ConfirmPopupModal";
 import Select from "react-select";
 import {
@@ -417,12 +417,18 @@ export default function ProjectTemplatesPage() {
                         className="users-action"
                         aria-label="Clone"
                         title="Clone Template"
+                        style={{
+                          backgroundColor: "#e0e7ff",
+                          color: "#3730a3",
+                          border: "1px solid #c7d2fe",
+                          fontSize: "0.85rem",
+                        }}
                         onClick={(e) => {
                           e.stopPropagation();
                           handleOpenClone(tmpl.id);
                         }}
                       >
-                        <BsFiles aria-hidden="true" />
+                        <FaClone aria-hidden="true" />
                       </button>
                       <button
                         type="button"
@@ -689,12 +695,12 @@ export default function ProjectTemplatesPage() {
                       border: "1px solid #bac8ff",
                       display: "inline-flex",
                       alignItems: "center",
-                      gap: "0.35rem",
+                      gap: "0.4rem",
                     }}
                     onClick={handleSwitchToClone}
                     disabled={saving || modalLoading}
                   >
-                    <BsFiles aria-hidden="true" /> Clone as New
+                    <FaClone aria-hidden="true" /> Clone as New
                   </button>
                 ) : null}
                 <button
